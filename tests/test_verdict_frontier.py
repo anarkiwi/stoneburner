@@ -35,6 +35,9 @@ def test_conditional_actions():
     result = explore([pair("won", "gain"), pair("same")])
     assert result["verdict_frontier"] == ["won"]
     assert result["frontier"] == []
+    assert result["frontier_exclusions"]["won"] == {
+        "missing_deltas": [("335", "actions")]
+    }
     assert result["nominations"] == []
     assert explore([pair("same")])["verdict_frontier"] == ["base", "same"]
 

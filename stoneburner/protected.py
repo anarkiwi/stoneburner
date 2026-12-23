@@ -57,6 +57,19 @@ def planned(plan):
             row["role"] = "target"
     if keyed(rows) != roles:
         raise ValueError("expected protected coordinates")
+    if "protected_cases" in plan:
+        inventory = plan["protected_cases"]
+        _check(inventory, set(plan["units"]), "protected units")
+        for cases in inventory.values():
+            _check(cases, metrics.keys(), "protected metrics")
+            for ids in cases.values():
+                if (
+                    not isinstance(ids, list)
+                    or not ids
+                    or any(not isinstance(i, str) or not i.strip() for i in ids)
+                    or len(set(ids)) != len(ids)
+                ):
+                    raise ValueError("invalid protected cases")
     return metrics, rows
 
 
@@ -73,6 +86,12 @@ def effects(plan, before, after, *, case_witnesses=False):
             _check(values, metrics.keys(), "metrics")
     for unit, values in before.items():
         for key, direction in metrics.items():
+            if "protected_cases" in plan:
+                _check(
+                    values[key],
+                    set(plan["protected_cases"][unit][key]),
+                    "planned cases",
+                )
             sign = 1 if direction == "max" else -1
             for case, change in _changes(values[key], after[unit][key], sign):
                 suffix = ".gain" if change > 0 else ".loss"

@@ -15,7 +15,8 @@ For a source checkout, use `python -m pip install .`. The Python import and CLI 
 
 - [Run a study and integrate a native evaluator](https://github.com/anarkiwi/stoneburner/blob/main/docs/usage.md)
 - [Deterministic integer measurements with invisisolver](https://github.com/anarkiwi/stoneburner/blob/main/docs/invisisolver.md)
+- [Campaigns, repair replay and multi-arm evaluation](docs/campaigns.md)
 - [Design and optional search methods](https://github.com/anarkiwi/stoneburner/blob/main/docs/design.md)
 - [Plan](https://github.com/anarkiwi/stoneburner/blob/main/stoneburner/plan.schema.json) and [comparison](https://github.com/anarkiwi/stoneburner/blob/main/docs/comparison.schema.json) schemas
 
-Run tests with `python -m pip install -r requirements-dev.txt` and `pytest -n auto --cov=stoneburner --cov-fail-under=86`.
+Run tests with `python -m pip install -r requirements-dev.txt` and `pytest -n auto --dist=worksteal --cov=stoneburner --cov-fail-under=86`.

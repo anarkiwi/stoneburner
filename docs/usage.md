@@ -210,7 +210,7 @@ Choose a nominated candidate and a required metric it improved. Prepare a confir
 
 The first argument to accept is the revision returned by confirm. Acceptance changes only the ledger. All earlier comparisons remain historical. A recommendation requires the primary metric to improve again, no required losses or unknowns and passing gates.
 
-One lock and one read are allowed per incumbent revision. A failed read consumes the look, including an incorrect path. A hold or failed read closes confirmation for that campaign. Plan a separate campaign with a fresh ledger and independent cohort for another look. The coordinator must enforce access and cumulative error budgets across ledgers. Keep sealed artifacts and database credentials away from proposers. Give them only development exports. Confirmation stores access events, a digest on successful read and the aggregate decision. It never stores the sealed result payload.
+Each lock allows one read. A failed read consumes the look, including an incorrect path. The default is one look per revision. See [campaign policies](campaigns.md) to reserve additional independent looks before the first registration. The coordinator enforces access and cumulative statistical error budgets. Keep sealed artifacts and database credentials away from proposers. Give them only development exports. Confirmation stores access events, a digest on successful read and the aggregate decision. It never stores the sealed result payload.
 
 ## Scope
 
