@@ -120,3 +120,20 @@ def test_protected_target(tmp_path, plan):
         assert store.ingest(tmp_path)["unmet_targets"] == [["protected", "hits.gain"]]
     finally:
         store.db.close()
+
+
+def test_reference_drift(tmp_path, plan):
+    """Changing both input maps cannot silently remove a protected case."""
+    first, second = tmp_path / "first", tmp_path / "second"
+    protected_bundle(first, plan, "base", "same", BEFORE, BEFORE, [])
+    changed = deepcopy(BEFORE)
+    del changed["one"]["hits"]["a"]
+    protected_bundle(second, plan, "base", "short", changed, changed, [])
+    store = Ledger(tmp_path / "study.sqlite")
+    try:
+        store.register(first / "plan.json", "base")
+        store.ingest(first)
+        with pytest.raises(ValueError, match="baseline measurements changed"):
+            store.ingest(second)
+    finally:
+        store.db.close()

@@ -43,8 +43,8 @@ def _changes(before, after, sign):
         yield sign * (new - old)
 
 
-def effects(plan, before, after):
-    """Compare the same units, metrics and cases before aggregating each sign."""
+def planned(plan):
+    """Check the frozen directions and protection roles."""
     metrics = plan["protocol"].get(PROTOCOL)
     rows = protected_coordinates(metrics)
     roles = keyed(plan["coordinates"])
@@ -56,6 +56,12 @@ def effects(plan, before, after):
             row["role"] = "target"
     if keyed(rows) != roles:
         raise ValueError("expected protected coordinates")
+    return metrics, rows
+
+
+def effects(plan, before, after):
+    """Compare the same units, metrics and cases before aggregating each sign."""
+    metrics, rows = planned(plan)
     totals = dict.fromkeys((row["key"] for row in rows), 0)
     units = set(plan["units"])
     for arm in (before, after):
@@ -78,12 +84,6 @@ def effects(plan, before, after):
 
 def protected_bundle(directory, plan, baseline, candidate, before, after, gates):
     """Write a comparison with the original measurements as paired evidence."""
-    return bundle(
-        directory,
-        plan,
-        baseline,
-        candidate,
-        effects(plan, before, after),
-        gates,
-        {"before": before, "after": after},
-    )
+    rows = effects(plan, before, after)
+    evidence = {"before": before, "after": after}
+    return bundle(directory, plan, baseline, candidate, rows, gates, evidence)

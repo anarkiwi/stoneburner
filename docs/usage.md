@@ -74,8 +74,9 @@ coordinates must remain required.
 Both arms must cover the planned units and metrics, with matching
 nonempty string case IDs per unit and metric. Empty case maps are allowed
 when a metric has no applicable cases. The adapter must independently
-check expected case coverage, incumbent consistency across runs and
-validity of the measurements. Import and confirmation recompute the
+check expected case coverage and validity of the measurements. The first
+complete import pins the baseline case maps for the study and revision.
+Choose one of the protected and exact protocols per study. Import and confirmation recompute the
 coordinates from the paired evidence. Keep the ledger and bundles private.
 Use the general adapter for statistical decisions on sampled data.
 

@@ -45,7 +45,11 @@ def read_plan(path):
     plan = json.loads(data)
     PLAN.validate(plan)
     keyed(plan["coordinates"])
-    if PROTOCOL in plan["protocol"]:
+    if protected.PROTOCOL in plan["protocol"]:
+        if PROTOCOL in plan["protocol"]:
+            raise ValueError("choose one paired measurement protocol")
+        protected.planned(plan)
+    elif PROTOCOL in plan["protocol"]:
         directions(plan)
     return digest(data), data, plan
 
