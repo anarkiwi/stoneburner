@@ -3,8 +3,7 @@
 from jsonpointer import JsonPointer
 
 from .contract import bundle, keyed
-
-PROTOCOL = "stoneburner_protected_v1"
+from .exact import PROTECTED as PROTOCOL
 
 
 def protected_coordinates(metrics):

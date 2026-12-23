@@ -1,12 +1,20 @@
-"""Exact integer comparisons for deterministic evaluators."""
+"""Checked paired measurements for deterministic evaluators."""
+
+import math
+
+from jsonpointer import JsonPointer
 
 PAIRED = "stoneburner_paired_v1"
+PROTECTED = "stoneburner_protected_v1"
+REAL = "stoneburner_real_v1"
 PROTOCOL = "stoneburner_exact_v1"
 
 
-def directions(plan):
+def directions(plan, protocol=PROTOCOL):
     """Require one optimization direction per planned metric."""
-    rules = plan["protocol"].get(PROTOCOL)
+    if len({REAL, PROTOCOL, PROTECTED}.intersection(plan["protocol"])) > 1:
+        raise ValueError("choose one paired measurement protocol")
+    rules = plan["protocol"].get(protocol)
     keys = {row["key"] for row in plan["coordinates"]}
     if (
         not isinstance(rules, dict)
@@ -15,6 +23,8 @@ def directions(plan):
     ):
         raise ValueError("expected min or max for each planned metric")
     if PAIRED in plan["protocol"]:
+        if protocol != PROTOCOL:
+            raise ValueError("paired conditions require exact measurements")
         conditions = plan["protocol"][PAIRED]
         if (
             not isinstance(conditions, dict)
@@ -37,9 +47,24 @@ def directions(plan):
     return rules
 
 
-def effects(plan, measurements):
+def _change(pair, direction, protocol):
+    if not isinstance(pair, list) or len(pair) != 2:
+        raise ValueError("expected two measurements")
+    if protocol == REAL:
+        if not all(isinstance(x, float) and math.isfinite(x) for x in pair):
+            raise ValueError("expected two finite floats")
+    elif not all(isinstance(x, int) and not isinstance(x, bool) for x in pair):
+        raise ValueError("expected two integers")
+    before, after = pair
+    delta = before - after if direction == "min" else after - before
+    if protocol == REAL and not math.isfinite(delta):
+        raise ValueError("expected finite delta")
+    return delta
+
+
+def effects(plan, measurements, protocol=PROTOCOL):
     """Orient paired changes in manifest order and retain the reference vector."""
-    rules = directions(plan)
+    rules = directions(plan, protocol)
     if not isinstance(measurements, dict) or any(
         not isinstance(metrics, dict) or not metrics
         for metrics in measurements.values()
@@ -55,27 +80,24 @@ def effects(plan, measurements):
         raise ValueError("measurement inventory differs from plan")
     conditions = plan["protocol"].get(PAIRED, {})
     indicators = set(conditions.values())
+    changes = {}
     for (group, key), pair in pairs.items():
-        if (
-            not isinstance(pair, list)
-            or len(pair) != 2
-            or any(
-                isinstance(value, bool) or not isinstance(value, int) for value in pair
-            )
-        ):
-            raise ValueError(f"expected two integers for {group}/{key}")
+        changes[group, key] = _change(pair, rules[key], protocol)
         if key in indicators and any(value not in (0, 1) for value in pair):
             raise ValueError(f"expected binary indicator for {group}/{key}")
     rows = []
     reference = []
     for row in plan["coordinates"]:
         group, key = row["group"], row["key"]
-        before, after = pairs[group, key]
-        reference.append(before)
+        pair = pairs[group, key]
+        delta = changes[group, key]
+        reference.append(pair[0])
         if key in conditions and not all(pairs[group, conditions[key]]):
             rows.append(dict(row, verdict="neutral"))
             continue
-        delta = before - after if rules[key] == "min" else after - before
+        if protocol == REAL:
+            pointer = JsonPointer.from_parts(["measurements", group, key])
+            row = dict(row, witnesses=[pointer.path])
         verdict = "gain" if delta > 0 else "loss" if delta < 0 else "neutral"
         rows.append(dict(row, delta=delta, verdict=verdict))
     return rows, reference

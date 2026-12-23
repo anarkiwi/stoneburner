@@ -142,6 +142,24 @@ Pass the optional keyword argument `witnesses={("clock", "inputs"): ["/measureme
 
 The helper records the pairs under `measurements` and the original evidence under `native`. On import and confirmation the coordinator recomputes every effect in plan order. The first complete development import pins all baseline values for that study and incumbent revision, including diagnostics. A changed baseline aborts the import. Use a fresh plan for changed inputs. Keep variable measurements such as wall time in native evidence. Adapters remain responsible for input identity, measurements, replay and gate verdicts. Report failed runs with the ordinary invalid bundle.
 
+## Paired rates and other floating-point measurements
+
+For a deterministic screen on frozen measurements, set
+`protocol.stoneburner_real_v1` to the same map of metric directions and call
+`real_bundle` with the same arguments as `exact_bundle`. Supply finite floats for
+both arms, including endpoints such as `0.0` and `1.0`. For example, with
+`{"error":"min"}`, the measurement `{"validation":{"error":[0.375,0.25]}}`
+produces a gain of 0.125. The helper links each verdict to its measured pair.
+The ledger verifies this pointer, the delta and verdict on ingestion and
+confirmation. It pins the development reference vector on first complete import.
+
+Use exactly one measurement protocol. The real protocol compares the sign of
+the binary64 difference without rounding to integer counts or applying a tolerance.
+It rejects overflow. Preserve the original denominators and sampling identities in
+native evidence. A gain here describes the supplied measurements only. Use the
+native comparator and `bundle` when uncertainty, test power or statistical
+significance determines a verdict.
+
 ## Inspect a decision
 
 In the example, `explain` returns A’s loss on y and the counts 4 and 5
