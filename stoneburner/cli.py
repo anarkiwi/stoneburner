@@ -9,6 +9,7 @@ from pathlib import Path
 from jsonschema import ValidationError
 from tqdm import tqdm
 
+from .contract import decode
 from .ledger import Ledger
 
 
@@ -71,7 +72,7 @@ def main(argv=None):
                 ]
             else:
                 if command == "ask":
-                    args["proposals"] = json.loads(args["proposals"].read_bytes())
+                    args["proposals"] = decode(args["proposals"].read_bytes())
                 result = getattr(ledger, command)(**args)
             print(json.dumps(result, sort_keys=True))
     except (
@@ -82,6 +83,8 @@ def main(argv=None):
         sqlite3.Error,
         ValidationError,
     ) as exc:
+        if command == "confirm" and isinstance(exc, ValidationError):
+            root.error("invalid sealed comparison or plan")
         root.error(str(exc))
 
 

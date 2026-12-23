@@ -11,6 +11,7 @@ from .analysis import decide, explore, required, targets
 from .exact import PROTOCOL, directions, effects
 from .contract import (
     PLAN,
+    decode,
     digest,
     encode,
     keyed,
@@ -42,7 +43,7 @@ CREATE TABLE IF NOT EXISTS events(at REAL, kind TEXT, details BLOB);
 def read_plan(path):
     """Validate the exact bytes of a frozen manifest."""
     data = Path(path).read_bytes()
-    plan = json.loads(data)
+    plan = decode(data)
     PLAN.validate(plan)
     keyed(plan["coordinates"])
     if protected.PROTOCOL in plan["protocol"]:
@@ -56,29 +57,38 @@ def read_plan(path):
 
 def read_report(root, study, plan):
     """Verify both links before allowing a decision."""
-    report = json.loads((root / "comparison.json").read_bytes())
+    report = decode((root / "comparison.json").read_bytes())
     data = (root / "evidence.json").read_bytes()
     validate(plan, report)
     if report["study"] != study or report["evidence"] != "urn:sha256:" + digest(data):
         raise ValueError("study or evidence digest mismatch")
     evidence = validate_evidence(report, data)
-    fingerprint = None
-    if PROTOCOL in plan["protocol"] and report["status"] == "complete":
+    return report, data, verify_measurements(plan, report, evidence)
+
+
+def verify_measurements(plan, report, evidence):
+    """Check integer effects by identity and fingerprint their reference."""
+    if report["status"] != "complete":
+        return None
+    if PROTOCOL in plan["protocol"]:
         rows, reference = effects(plan, evidence.get("measurements"))
-        observed = [row.copy() for row in report["coordinates"]]
-        for row in observed:
-            row.pop("witnesses", None)
-        if encode(rows) != encode(observed):
-            raise ValueError("comparison differs from exact measurements")
-        fingerprint = digest(encode(reference))
-    if protected.PROTOCOL in plan["protocol"] and report["status"] == "complete":
-        expected = protected.effects(
-            plan, evidence.get("before"), evidence.get("after")
-        )
-        if sorted(report["coordinates"], key=encode) != sorted(expected, key=encode):
-            raise ValueError("protected effects disagree with evidence")
-        fingerprint = digest(encode(evidence["before"]))
-    return report, data, fingerprint
+        error = "comparison differs from exact measurements"
+    elif protected.PROTOCOL in plan["protocol"]:
+        reference = evidence.get("before")
+        rows = protected.effects(plan, reference, evidence.get("after"))
+        error = "protected effects disagree with evidence"
+    else:
+        return None
+
+    expected = {(r["group"], r["key"]): (r["verdict"], r["delta"]) for r in rows}
+    for row in report["coordinates"]:
+        delta = row.get("delta")
+        if (
+            not isinstance(delta, int)
+            or (row["verdict"], delta) != expected[row["group"], row["key"]]
+        ):
+            raise ValueError(error)
+    return digest(encode(reference))
 
 
 def candidates(proposals, controls, used, visits, cursor):
@@ -88,19 +98,24 @@ def candidates(proposals, controls, used, visits, cursor):
             raise ValueError("missing proposal arm")
         idx = SOURCES.index(item["source"])
         if item["source"] == "combine":
-            parents = set(item["parents"])
-            if len(parents) != 2:
+            parents = item.get("parents")
+            if (
+                not isinstance(parents, list)
+                or len(parents) != 2
+                or not all(
+                    isinstance(parent, str) and parent.strip() for parent in parents
+                )
+                or parents[0] == parents[1]
+            ):
                 raise ValueError("combination requires two distinct controls")
-            if not parents <= controls:
+            if not controls.issuperset(parents):
                 continue
         if item["arm"] not in used:
             yield (
-                (
-                    (idx - cursor) % len(SOURCES),
-                    visits.get(item.get("behavior"), 0),
-                    item["arm"],
-                    encode(item),
-                )
+                (idx - cursor) % len(SOURCES),
+                visits.get(item.get("behavior"), 0),
+                item["arm"],
+                encode(item),
             )
 
 
@@ -126,6 +141,8 @@ class Ledger:
 
     def register(self, path, baseline):
         """Register development inputs before dispatch."""
+        if not isinstance(baseline, str) or not baseline.strip():
+            raise ValueError("missing baseline arm")
         study, data, plan = read_plan(path)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -154,9 +171,10 @@ class Ledger:
         row = self.db.execute(
             "SELECT plan FROM studies WHERE id=?", (study,)
         ).fetchone()
-        if not row or json.loads(row[0])["scope"] != "development":
+        plan = json.loads(row[0]) if row else {}
+        if plan.get("scope") != "development":
             raise ValueError("unknown development study")
-        return json.loads(row[0])
+        return plan
 
     def spent(self, study):
         """Every dispatch consumes one attempt, including expired leases."""
@@ -260,12 +278,12 @@ class Ledger:
         """Import archived development evidence or finish a leased proposal."""
         root = Path(directory)
         study, _, plan = read_plan(root / "plan.json")
+        self.plan(study)
         report, evidence, fingerprint = read_report(root, study, plan)
         arm = report["candidate"]
         payload = encode(report)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            self.plan(study)
             _, leader, rev = self.current()
             if report["baseline"] != leader:
                 raise ValueError("stale baseline")
@@ -375,9 +393,9 @@ class Ledger:
             dev = self.plan(study)
             if project != plan["project"] or plan["scope"] != "confirmation":
                 raise ValueError("wrong confirmation project or scope")
-            if plan["protocol"] != dev["protocol"] or not set(dev["gates"]) <= set(
-                plan["gates"]
-            ):
+            if encode(plan["protocol"]) != encode(dev["protocol"]) or not set(
+                dev["gates"]
+            ) <= set(plan["gates"]):
                 raise ValueError("changed protocol or missing gate")
 
             goals = targets(dev)

@@ -461,3 +461,80 @@ def test_witness_import(ledger, tmp_path):
     ledger.db.execute("UPDATE attempts SET evidence=?", (b"{}",))
     with pytest.raises(ValueError, match="digest"):
         ledger.explain(study, "trial", gate="replay")
+
+
+def test_scope_before_read(ledger, tmp_path):
+    """A development import must never open a locked result."""
+    path = pair(tmp_path)
+    study = register(ledger, path)
+    ledger.ingest(path)
+    sealed = pair(tmp_path / "private", scope="confirmation")
+    ledger.lock(study, "AB", "first", sealed / "plan.json")
+    report = sealed / "comparison.json"
+    original = report.read_bytes()
+    report.unlink()
+    with pytest.raises(ValueError, match="unknown development"):
+        ledger.ingest(sealed)
+    report.write_bytes(original)
+    assert ledger.confirm(sealed)["outcome"] == "recommend"
+
+
+def test_protocol_types(ledger, tmp_path):
+    """Boolean flags cannot substitute for integer protocol settings."""
+    path = pair(tmp_path)
+    with pytest.raises(ValueError, match="baseline"):
+        ledger.register(path / "plan.json", " ")
+    study = register(ledger, path)
+    ledger.ingest(path)
+    sealed = pair(tmp_path / "private", scope="confirmation") / "plan.json"
+    plan = json.loads(sealed.read_bytes())
+    plan["protocol"]["version"] = True
+    sealed.write_text(json.dumps(plan), encoding="utf8")
+    with pytest.raises(ValueError, match="changed protocol"):
+        ledger.lock(study, "AB", "first", sealed)
+
+
+@pytest.mark.parametrize("parents", ["AB", ["A", "B", "A"], ["A", "A"], ["A", 1]])
+def test_parent_identity(ledger, tmp_path, parents):
+    """Malformed parent declarations cannot reserve work."""
+    first = pair(tmp_path, "A")
+    study = register(ledger, first)
+    ledger.ingest(first)
+    ledger.ingest(pair(tmp_path, "B"))
+    with pytest.raises(ValueError, match="two distinct"):
+        ledger.ask(study, [{"source": "combine", "arm": "AB", "parents": parents}])
+    assert ledger.spent(study) == 2
+
+
+@pytest.mark.parametrize(
+    "bad", [b'"candidate":"other",', b'"extra":NaN,', b'"extra":1e999,']
+)
+def test_ambiguous_report(ledger, tmp_path, bad):
+    """Reject duplicate fields and nonfinite values before accepting a worker report."""
+    path = pair(tmp_path)
+    study = register(ledger, path)
+    file = path / "comparison.json"
+    file.write_bytes(b"{" + bad + file.read_bytes()[1:])
+    with pytest.raises(ValueError, match="JSON"):
+        ledger.ingest(path)
+    assert ledger.spent(study) == 0
+
+
+def test_private_validation_error(ledger, tmp_path, capsys):
+    """A schema error must not print a sealed instance on stderr."""
+    path = pair(tmp_path)
+    study = register(ledger, path)
+    ledger.ingest(path)
+    sealed = pair(tmp_path / "private", scope="confirmation")
+    ledger.lock(study, "AB", "first", sealed / "plan.json")
+    report = sealed / "comparison.json"
+    data = json.loads(report.read_bytes())
+    data["coordinates"][0]["verdict"] = "private-result"
+    report.write_text(json.dumps(data), encoding="utf8")
+    with pytest.raises(SystemExit):
+        main(["--db", str(tmp_path / "test.sqlite"), "confirm", str(sealed)])
+    error = capsys.readouterr().err
+    assert "invalid sealed" in error
+    assert "private-result" not in error
+    with pytest.raises(ValueError, match="no unused"):
+        ledger.confirm(sealed)

@@ -77,12 +77,14 @@ when a metric has no applicable cases. The adapter must independently
 check expected case coverage and validity of the measurements. The first
 complete import pins the baseline case maps for the study and revision.
 Choose one of the protected and exact protocols per study. Import and confirmation recompute the
-coordinates from the paired evidence. Keep the ledger and bundles private.
+coordinates from the paired evidence. Both protocols require integer deltas
+and match effects by group and key regardless of report order. Evidence
+pointers can accompany any effect, including a protected loss. Keep the ledger and bundles private.
 Use the general adapter for statistical decisions on sampled data.
 
 ## Adapter contract
 
-Freeze [plan.json](../stoneburner/plan.schema.json) before execution with `stoneburner.contract.encode(plan)`. The study ID hashes exact bytes. Reformatting changes it. Keep protocol invariant across cohorts. Include evaluator and adapter versions, resource bounds, seeds, pairing, fidelity and statistical rules. Put cohort-specific provenance in a separate top-level field. Use stable independent sampling IDs in units. Include all expected coordinates and gate names. Use immutable source, build and configuration identifiers for arms. The short example names are for demonstration.
+Freeze [plan.json](../stoneburner/plan.schema.json) before execution with `stoneburner.contract.encode(plan)`. The study ID hashes exact bytes. Reformatting changes it. Use unique JSON object keys and finite numbers in all files. Keep protocol invariant across cohorts. Include evaluator and adapter versions, resource bounds, seeds, pairing, fidelity and statistical rules. Put cohort-specific provenance in a separate top-level field. Use stable independent sampling IDs in units. Include all expected coordinates and gate names. Use immutable source, build and configuration identifiers for arms. The short example names are for demonstration.
 
 The project runs its own workers and compares both arms directly under the same plan. Validate the actual inputs, scope, cost and case inventory in the adapter. Only the adapter knows how to check native results, statistical power, replay and conditional applicability. Stoneburner trusts the adapter's verdicts. Hashes detect changes to referenced bytes and do not authenticate the producer.
 
@@ -162,7 +164,7 @@ Witnesses have no effect on qualification, ranking or budget.
 
 ## Replace the example with workers
 
-Register the plan and incumbent once. Import archived pairs directly or call `ask` before each new run. A proposal file is a JSON array. Each entry needs an arm ID and a source from repair, combine, explore or resolve. Add behavior for visit balancing and optional provenance such as a hypothesis, intervention, witness and seed. A combination must name two distinct completed parent arms in the current study. The project supplies compatible implementations.
+Register the plan and incumbent once. Import archived pairs directly or call `ask` before each new run. A proposal file is a JSON array. Each entry needs an arm ID and a source from repair, combine, explore or resolve. Add behavior for visit balancing and optional provenance such as a hypothesis, intervention, witness and seed. A combination must supply `parents` as a two-element array of distinct completed arm IDs in the current study. The project supplies compatible implementations.
 
 The scheduler rotates sources, then prefers less visited behavior classes and breaks ties by arm ID. It returns null when nothing is eligible or the plan's attempt budget is spent. Every reservation counts, even on timeout. Use `--ttl SECONDS` to set the lease before dispatch. The default is one hour. Import the corresponding bundle with its token. On expiry, ask again for a fresh reservation. Use history for prior revisions and interrupted attempts. Use show for current comparisons. Register a new plan before resolving a question on new units or changing fidelity.
 
