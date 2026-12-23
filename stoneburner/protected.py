@@ -1,5 +1,7 @@
 """Directional effects for exact, paired integer measurements."""
 
+from jsonpointer import JsonPointer
+
 from .contract import bundle, keyed
 
 PROTOCOL = "stoneburner_protected_v1"
@@ -40,7 +42,7 @@ def _changes(before, after, sign):
             raise ValueError("expected nonempty case ID")
         if any(not isinstance(v, int) or isinstance(v, bool) for v in (old, new)):
             raise ValueError("expected integer measurements")
-        yield sign * (new - old)
+        yield case, sign * (new - old)
 
 
 def planned(plan):
@@ -59,10 +61,12 @@ def planned(plan):
     return metrics, rows
 
 
-def effects(plan, before, after):
+def effects(plan, before, after, *, case_witnesses=False):
     """Compare the same units, metrics and cases before aggregating each sign."""
     metrics, rows = planned(plan)
-    totals = dict.fromkeys((row["key"] for row in rows), 0)
+    index = {row["key"]: row for row in rows}
+    for row in rows:
+        row["delta"] = 0
     units = set(plan["units"])
     for arm in (before, after):
         _check(arm, units, "units")
@@ -71,19 +75,27 @@ def effects(plan, before, after):
     for unit, values in before.items():
         for key, direction in metrics.items():
             sign = 1 if direction == "max" else -1
-            for change in _changes(values[key], after[unit][key], sign):
+            for case, change in _changes(values[key], after[unit][key], sign):
                 suffix = ".gain" if change > 0 else ".loss"
-                totals[key + suffix] += change
+                row = index[key + suffix]
+                row["delta"] += change
+                if change and case_witnesses:
+                    row.setdefault("witnesses", []).extend(
+                        JsonPointer.from_parts((side, unit, key, case)).path
+                        for side in ("before", "after")
+                    )
     for row in rows:
-        delta = totals[row["key"]]
-        row.update(
-            delta=delta, verdict="gain" if delta > 0 else "loss" if delta else "neutral"
-        )
+        if "witnesses" in row:
+            row["witnesses"].sort()
+        delta = row["delta"]
+        row["verdict"] = "gain" if delta > 0 else "loss" if delta else "neutral"
     return rows
 
 
-def protected_bundle(directory, plan, baseline, candidate, before, after, gates):
+def protected_bundle(
+    directory, plan, baseline, candidate, before, after, gates, *, case_witnesses=False
+):
     """Write a comparison with the original measurements as paired evidence."""
-    rows = effects(plan, before, after)
+    rows = effects(plan, before, after, case_witnesses=case_witnesses)
     evidence = {"before": before, "after": after}
     return bundle(directory, plan, baseline, candidate, rows, gates, evidence)
