@@ -8,7 +8,15 @@ from uuid import uuid4
 
 from .analysis import decide, explore, required, targets
 from .exact import PROTOCOL, directions, effects
-from .contract import PLAN, digest, encode, keyed, validate
+from .contract import (
+    PLAN,
+    digest,
+    encode,
+    keyed,
+    validate,
+    validate_evidence,
+    witnesses,
+)
 
 SOURCES = ("repair", "combine", "explore", "resolve")
 
@@ -48,13 +56,14 @@ def read_report(root, study, plan):
     validate(plan, report)
     if report["study"] != study or report["evidence"] != "urn:sha256:" + digest(data):
         raise ValueError("study or evidence digest mismatch")
-    evidence = json.loads(data)
-    if not isinstance(evidence, dict):
-        raise ValueError("expected native evidence object")
+    evidence = validate_evidence(report, data)
     fingerprint = None
     if PROTOCOL in plan["protocol"] and report["status"] == "complete":
         rows, reference = effects(plan, evidence.get("measurements"))
-        if encode(rows) != encode(report["coordinates"]):
+        observed = [row.copy() for row in report["coordinates"]]
+        for row in observed:
+            row.pop("witnesses", None)
+        if encode(rows) != encode(observed):
             raise ValueError("comparison differs from exact measurements")
         fingerprint = digest(encode(reference))
     return report, data, fingerprint
@@ -305,6 +314,45 @@ class Ledger:
                 "budget": self.plan(study)["budget"],
                 **explore(json.loads(r) for r, in reports),
             }
+
+    def explain(self, study, arm, *, coordinate=None, gate=None, revision=None):
+        """Read a specific verdict and its witnesses from a completed development arm."""
+        self.plan(study)
+        if (coordinate is None) == (gate is None):
+            raise ValueError("select one coordinate or gate")
+        if revision is None:
+            revision = self.current()[2]
+        stored = self.db.execute(
+            "SELECT report,evidence FROM attempts WHERE study=? AND revision=? AND arm=? "
+            "AND json_extract(CAST(report AS TEXT),'$.status')='complete'",
+            (study, revision, arm),
+        ).fetchone()
+        if stored is None:
+            raise ValueError("no completed comparison for this arm and revision")
+        report, raw = json.loads(stored[0]), stored[1]
+        if report["evidence"] != "urn:sha256:" + digest(raw):
+            raise ValueError("evidence digest mismatch")
+        if gate is not None:
+            rows = (r for r in report["gates"] if r["key"] == gate)
+        else:
+            group, key = coordinate
+            rows = (
+                r
+                for r in report["coordinates"]
+                if (r["group"], r["key"]) == (group, key)
+            )
+        row = next(rows, None)
+        if row is None:
+            raise ValueError("unknown verdict")
+        return {
+            "study": study,
+            "revision": revision,
+            "baseline": report["baseline"],
+            "candidate": arm,
+            "evidence": report["evidence"],
+            "row": row,
+            "witnesses": witnesses(row, json.loads(raw)),
+        }
 
     def lock(self, study, arm, primary, path):
         """Freeze a single independent confirmation before any evidence read."""

@@ -103,3 +103,24 @@ def test_inventory(tmp_path):
     plan["protocol"]["stoneburner_exact_v1"]["hits"] = "up"
     with pytest.raises(ValueError, match="min or max"):
         exact_bundle(path, plan, "base", "other", {}, [], {})
+
+
+def test_exact_witness(tmp_path):
+    """A pointer can identify the measured pair without overriding its effect."""
+    path = export(tmp_path)
+    report = path / "comparison.json"
+    data = json.loads(report.read_bytes())
+    pointer = "/measurements/development/cost"
+    data["coordinates"][0]["witnesses"] = [pointer]
+    ledger = Ledger(tmp_path / "ledger.sqlite")
+    with closing(ledger.db):
+        study = ledger.register(path / "plan.json", "base")
+        data["coordinates"][0]["delta"] = 2
+        report.write_text(json.dumps(data), encoding="utf8")
+        with pytest.raises(ValueError, match="exact measurements"):
+            ledger.ingest(path)
+        data["coordinates"][0]["delta"] = 1
+        report.write_text(json.dumps(data), encoding="utf8")
+        ledger.ingest(path)
+        result = ledger.explain(study, "trial", coordinate=("development", "cost"))
+        assert result["witnesses"] == {pointer: [8, 7]}

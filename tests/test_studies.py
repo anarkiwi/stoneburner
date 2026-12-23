@@ -216,6 +216,9 @@ def test_confirmation(ledger, tmp_path):
     assert ledger.confirm(check)["outcome"] == "recommend"
     assert ledger.current()[1] == "base"
     assert ledger.accept(0, "AB") == ("demo", "AB", 1)
+    with pytest.raises(ValueError, match="no completed"):
+        ledger.explain(study, "AB", gate="replay")
+    assert ledger.explain(study, "AB", revision=0, gate="replay")["witnesses"] == {}
     with pytest.raises(ValueError, match="stale"):
         ledger.ingest(dev)
     with pytest.raises(ValueError, match="stale"):
@@ -368,3 +371,93 @@ def test_same_metric_across_references(ledger, tmp_path):
     check = tmp_path / "confirmation"
     ledger.lock(study, "candidate", "quality", check / "plan.json")
     assert ledger.confirm(check)["outcome"] == "hold"
+
+
+def archive(path, pointer="/cases/a~1b~0c/0"):
+    """A smaller output with a failed replay check."""
+    metric = {"group": "a/b~c", "key": "size", "role": "required"}
+    plan = {
+        "project": "example",
+        "scope": "development",
+        "protocol": {"version": 1},
+        "units": ["player"],
+        "coordinates": [metric],
+        "gates": ["replay"],
+        "budget": 1,
+    }
+    return bundle(
+        path,
+        plan,
+        "base",
+        "trial",
+        [{**metric, "verdict": "gain", "delta": 2, "witnesses": [pointer]}],
+        [{"key": "replay", "verdict": "fail", "witnesses": ["/before", "/after"]}],
+        {
+            "cases": {"a/b~c": [0, "unrelated"]},
+            "before": {"status": "ok"},
+            "after": {"status": "trap", "pc": 123},
+        },
+    )
+
+
+def test_explain(ledger, tmp_path, capsys):
+    """A quarantined arm remains diagnosable after its source files are gone."""
+    archive(tmp_path)
+    study = register(ledger, tmp_path)
+    assert ledger.ingest(tmp_path)["decision"] == "quarantine"
+    (tmp_path / "evidence.json").unlink()
+    with pytest.raises(ValueError, match="unknown verdict"):
+        ledger.explain(study, "trial", gate="missing")
+    with pytest.raises(ValueError, match="select one"):
+        ledger.explain(study, "trial")
+    result = ledger.explain(study, "trial", coordinate=("a/b~c", "size"))
+    assert result["witnesses"] == {"/cases/a~1b~0c/0": 0}
+    assert result["row"]["delta"] == 2
+    main(
+        [
+            "--db",
+            str(tmp_path / "test.sqlite"),
+            "explain",
+            study,
+            "trial",
+            "--gate",
+            "replay",
+            "--revision",
+            "0",
+        ]
+    )
+    result = json.loads(capsys.readouterr().out)
+    assert result["witnesses"] == {
+        "/before": {"status": "ok"},
+        "/after": {"status": "trap", "pc": 123},
+    }
+    assert "unrelated" not in json.dumps(result)
+    assert ledger.spent(study) == 1
+
+
+@pytest.mark.parametrize(
+    "pointer", ["", "/cases/~2", "https://example.org", "/missing", "/cases/a~1b~0c/-"]
+)
+def test_pointer(tmp_path, pointer):
+    """Only resolvable pointers to proper subtrees are accepted."""
+    with pytest.raises((ValueError, ValidationError)):
+        archive(tmp_path, pointer)
+    assert not (tmp_path / "comparison.json").exists()
+
+
+def test_witness_import(ledger, tmp_path):
+    """Validate worker-supplied links and check the evidence digest again on read."""
+    report = archive(tmp_path)
+    study = register(ledger, tmp_path)
+    path = tmp_path / "comparison.json"
+    raw = path.read_bytes()
+    report["gates"][0]["witnesses"] = ["/absent"]
+    path.write_text(json.dumps(report), encoding="utf8")
+    with pytest.raises(ValueError, match="unresolved"):
+        ledger.ingest(tmp_path)
+    assert ledger.spent(study) == 0
+    path.write_bytes(raw)
+    ledger.ingest(tmp_path)
+    ledger.db.execute("UPDATE attempts SET evidence=?", (b"{}",))
+    with pytest.raises(ValueError, match="digest"):
+        ledger.explain(study, "trial", gate="replay")
