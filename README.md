@@ -2,7 +2,7 @@
 
 Coordinate paired algorithm experiments with a local SQLite ledger. Keep blocked candidates available for exploration, schedule follow-ups and require independent confirmation before advancing an incumbent.
 
-Install on Linux with Python 3.11+ and SQLite with JSON support.
+Install on Linux with Python 3.12+ and SQLite with JSON support.
 
 ```sh
 python -m pip install .
