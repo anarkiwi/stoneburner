@@ -4,6 +4,7 @@ import math
 
 from jsonpointer import JsonPointer
 
+CENSORED = "stoneburner_censored_v1"
 PAIRED = "stoneburner_paired_v1"
 PROTECTED = "stoneburner_protected_v1"
 REAL = "stoneburner_real_v1"
@@ -22,6 +23,10 @@ def directions(plan, protocol=PROTOCOL):
         or any(value not in ("min", "max") for value in rules.values())
     ):
         raise ValueError("expected min or max for each planned metric")
+    if CENSORED in plan["protocol"] and (
+        plan["protocol"][CENSORED] is not True or PAIRED not in plan["protocol"]
+    ):
+        raise ValueError("censored measurements require paired conditions and true")
     if PAIRED in plan["protocol"]:
         if protocol != PROTOCOL:
             raise ValueError("paired conditions require exact measurements")
@@ -47,14 +52,19 @@ def directions(plan, protocol=PROTOCOL):
     return rules
 
 
-def _change(pair, direction, protocol):
+def _change(pair, direction, protocol, nullable):
     if not isinstance(pair, list) or len(pair) != 2:
         raise ValueError("expected two measurements")
     if protocol == REAL:
         if not all(isinstance(x, float) and math.isfinite(x) for x in pair):
             raise ValueError("expected two finite floats")
-    elif not all(isinstance(x, int) and not isinstance(x, bool) for x in pair):
+    elif not all(
+        (nullable and x is None) or (isinstance(x, int) and not isinstance(x, bool))
+        for x in pair
+    ):
         raise ValueError("expected two integers")
+    if None in pair:
+        return None
     before, after = pair
     delta = before - after if direction == "min" else after - before
     if protocol == REAL and not math.isfinite(delta):
@@ -82,8 +92,11 @@ def effects(plan, measurements, protocol=PROTOCOL):
     indicators = set(conditions.values())
     changes = {}
     for (group, key), pair in pairs.items():
-        changes[group, key] = _change(pair, rules[key], protocol)
-        if key in indicators and any(value not in (0, 1) for value in pair):
+        nullable = CENSORED in plan["protocol"] and (
+            key in indicators or key in conditions
+        )
+        changes[group, key] = _change(pair, rules[key], protocol, nullable)
+        if key in indicators and any(value not in (0, 1, None) for value in pair):
             raise ValueError(f"expected binary indicator for {group}/{key}")
     rows = []
     reference = []
@@ -92,7 +105,13 @@ def effects(plan, measurements, protocol=PROTOCOL):
         pair = pairs[group, key]
         delta = changes[group, key]
         reference.append(pair[0])
-        if key in conditions and not all(pairs[group, conditions[key]]):
+        guard = pairs[group, conditions[key]] if key in conditions else ()
+        if any(success and value is None for success, value in zip(guard, pair)):
+            raise ValueError("missing measurement on successful side")
+        if None in guard or (not guard and delta is None):
+            rows.append(dict(row, verdict="untested"))
+            continue
+        if not all(guard):
             rows.append(dict(row, verdict="neutral"))
             continue
         if protocol == REAL:
