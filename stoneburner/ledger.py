@@ -91,11 +91,12 @@ def verify_measurements(plan, report, evidence):
     for row in report["coordinates"]:
         delta = row.get("delta")
         wanted = expected[row["group"], row["key"]]
+        if real and row.get("witnesses") != wanted["witnesses"]:
+            raise ValueError("expected a witness for the measured pair")
         if (
             ("delta" in row and not isinstance(delta, float if real else int))
             or row["verdict"] != wanted["verdict"]
             or delta != wanted.get("delta")
-            or (real and row.get("witnesses") != wanted["witnesses"])
         ):
             raise ValueError(error)
     return digest(encode(reference))
