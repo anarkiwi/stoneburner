@@ -124,3 +124,24 @@ def test_exact_witness(tmp_path):
         ledger.ingest(path)
         result = ledger.explain(study, "trial", coordinate=("development", "cost"))
         assert result["witnesses"] == {pointer: [8, 7]}
+
+
+def test_reordered_effects(tmp_path):
+    """Match integer effects by coordinate and retain the planned baseline order."""
+    first = export(tmp_path)
+    path = first / "comparison.json"
+    report = json.loads(path.read_bytes())
+    report["coordinates"].reverse()
+    work = report["coordinates"][0]
+    ledger = Ledger(tmp_path / "ledger.sqlite")
+    with closing(ledger.db):
+        study = ledger.register(first / "plan.json", "base")
+        work["delta"] = -3.0
+        path.write_text(json.dumps(report), encoding="utf8")
+        with pytest.raises(ValueError):
+            ledger.ingest(first)
+        work["delta"] = -3
+        path.write_text(json.dumps(report), encoding="utf8")
+        assert ledger.ingest(first)["decision"] == "nominate"
+        ledger.ingest(export(tmp_path, "tie", gain=0))
+        assert ledger.show(study)["frontier"] == ["trial"]

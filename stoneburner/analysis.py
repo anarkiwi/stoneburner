@@ -54,16 +54,19 @@ def decide(report):
 def frontier(vectors):
     """Return the exact skyline, retaining tied arm identities."""
 
-    def dominates(left, right):
-        return left != right and all(a >= b for a, b in zip(left, right, strict=True))
-
-    skyline = {}
+    tied = defaultdict(list)
     for arm, vector in vectors.items():
-        if any(dominates(other, vector) for other in skyline.values()):
-            continue
-        skyline = {k: v for k, v in skyline.items() if not dominates(vector, v)}
-        skyline[arm] = vector
-    return sorted(skyline)
+        tied[tuple(vector)].append(arm)
+
+    def dominates(left, right):
+        return all(a >= b for a, b in zip(left, right, strict=True))
+
+    # Descending lexicographic order puts every possible dominator first.
+    skyline = []
+    for vector in sorted(tied, reverse=True):
+        if not any(dominates(other, vector) for other in skyline):
+            skyline.append(vector)
+    return sorted(arm for vector in skyline for arm in tied[vector])
 
 
 def explore(reports):

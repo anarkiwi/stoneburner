@@ -137,3 +137,31 @@ def test_reference_drift(tmp_path, plan):
             store.ingest(second)
     finally:
         store.db.close()
+
+
+def test_protected_witness(tmp_path, plan):
+    """A case witness explains a loss without weakening integer verification."""
+    after = deepcopy(BEFORE)
+    after["two"]["errors"]["x"] = 3
+    report = protected_bundle(tmp_path, plan, "base", "trial", BEFORE, after, [])
+    report["coordinates"].reverse()
+    loss = next(row for row in report["coordinates"] if row["key"] == "errors.loss")
+    loss["witnesses"] = ["/before/two/errors/x", "/after/two/errors/x"]
+    path = tmp_path / "comparison.json"
+    store = Ledger(tmp_path / "study.sqlite")
+    try:
+        study = store.register(tmp_path / "plan.json", "base")
+        loss["delta"] = -1.0
+        path.write_text(json.dumps(report), encoding="utf8")
+        with pytest.raises(ValueError):
+            store.ingest(tmp_path)
+        loss["delta"] = -1
+        path.write_text(json.dumps(report), encoding="utf8")
+        assert store.ingest(tmp_path)["decision"] == "blocked"
+        result = store.explain(study, "trial", coordinate=("protected", "errors.loss"))
+        assert result["witnesses"] == {
+            "/before/two/errors/x": 2,
+            "/after/two/errors/x": 3,
+        }
+    finally:
+        store.db.close()

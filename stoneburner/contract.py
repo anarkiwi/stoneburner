@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 from pathlib import Path
 
 from jsonpointer import EndOfList, JsonPointerException, resolve_pointer
@@ -15,6 +16,26 @@ def encode(value):
     return json.dumps(
         value, sort_keys=True, allow_nan=False, separators=(",", ":")
     ).encode()
+
+
+def decode(raw):
+    """Reject ambiguous objects and non-finite values at the file boundary."""
+
+    def unique(pairs):
+        mapping = dict(pairs)
+        if len(mapping) != len(pairs):
+            raise ValueError("duplicate JSON key")
+        return mapping
+
+    def finite(token):
+        value = float(token)
+        if not math.isfinite(value):
+            raise ValueError("non-finite JSON number")
+        return value
+
+    return json.loads(
+        raw, object_pairs_hook=unique, parse_float=finite, parse_constant=finite
+    )
 
 
 def digest(data):
@@ -59,8 +80,12 @@ def bundle(
 
 
 def validator(name):
-    """Compile a packaged contract."""
+    """Use the stricter linear identity checks for arrays of verdict objects."""
     schema = json.loads(Path(__file__).with_name(name + ".schema.json").read_bytes())
+    for field in ("coordinates", "gates"):
+        array = schema["properties"][field]
+        if array.get("items", {}).get("type") == "object":
+            array.pop("uniqueItems")
     return Draft202012Validator(schema, format_checker=FormatChecker())
 
 
@@ -123,7 +148,7 @@ def witnesses(row, evidence):
 
 def validate_evidence(report, raw):
     """Check referenced nodes against the exact serialized document."""
-    evidence = json.loads(raw)
+    evidence = decode(raw)
     if not isinstance(evidence, dict):
         raise ValueError("expected native evidence object")
     for rows in (report["coordinates"], report["gates"]):

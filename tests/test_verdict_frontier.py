@@ -1,6 +1,8 @@
 """Explore solver trade-offs with conditional action counts."""
 
-from stoneburner.analysis import explore
+from itertools import permutations
+
+from stoneburner.analysis import explore, frontier
 
 
 def pair(arm, win="neutral", actions=None, gate="pass"):
@@ -60,3 +62,17 @@ def test_unverified_arms():
         ]
     )
     assert result["verdict_frontier"] == ["base"]
+
+
+def test_skyline_with_ties():
+    """Retain tied winners and discard tied dominated points in every input order."""
+    vectors = {
+        "a": (0, 4),
+        "b": (2, 2),
+        "c": (2, 2),
+        "d": (2, 1),
+        "e": (2, 1),
+        "f": (3, 0),
+    }
+    for order in permutations(vectors):
+        assert frontier({key: vectors[key] for key in order}) == ["a", "b", "c", "f"]
