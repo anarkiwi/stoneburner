@@ -28,7 +28,7 @@
         "properties": {
           "key": {"$ref": "#/$defs/id"},
           "group": {"$ref": "#/$defs/id"},
-          "role": {"enum": ["required", "diagnostic"]},
+          "role": {"enum": ["required", "target", "diagnostic"]},
           "verdict": {"enum": ["gain", "loss", "neutral", "untested"]},
           "delta": {"type": "number", "description": "Paired change oriented so positive is better"}
         },

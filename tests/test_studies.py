@@ -27,17 +27,22 @@ def pair(
     gate="pass",
     status="complete",
     budget=8,
+    targets=None,
 ):
     """Export a controlled exact comparison with a diagnostic gain."""
     path = root / arm
+    targets = targets or {}
     metrics = [
         {
-            "group": scope,
+            "group": targets.get(key, scope),
             "key": key,
             "role": "required" if key != "extra" else "diagnostic",
         }
         for key in ("first", "second", "extra")
     ]
+    for metric in metrics:
+        if metric["key"] in targets:
+            metric["role"] = "target"
     plan = {
         "project": "demo",
         "scope": scope,
@@ -269,3 +274,97 @@ def test_controls(ledger, tmp_path):
         "blocked",
         "active",
     ]
+
+
+@pytest.mark.parametrize(
+    "second,decision",
+    [(1, "nominate"), (0, "retain"), (None, "incomplete"), (-1, "blocked")],
+)
+def test_joint_targets(ledger, tmp_path, second, decision):
+    """Each target needs its own gain."""
+    path = pair(
+        tmp_path,
+        effects=(1, second),
+        targets={"first": "development", "second": "development"},
+    )
+    study = register(ledger, path)
+    assert ledger.ingest(path)["decision"] == decision
+    view = ledger.show(study)
+    expected = [] if second == 1 else [("development", "second")]
+    assert view["arms"]["AB"]["unmet_targets"] == expected
+    assert view["nominations"] == (["AB"] if second == 1 else [])
+
+
+def test_target_tradeoff(ledger, tmp_path):
+    """A required gain cannot replace a target gain or excuse a loss."""
+    a = pair(tmp_path, "A", (1, -1), targets={"first": "development"})
+    b = pair(tmp_path, "B", (0, 1), targets={"first": "development"})
+    study = register(ledger, a)
+    assert ledger.ingest(a)["decision"] == "blocked"
+    assert ledger.ingest(b)["decision"] == "retain"
+    view = ledger.show(study)
+    assert view["frontier"] == ["A", "B"]
+    assert view["conflicts"][0]["gain"] == ("development", "first")
+    assert view["conflicts"][0]["common"] == [("development", "second")]
+
+
+def test_target_lock(ledger, tmp_path):
+    """Keep target identities across cohorts and select a primary among them."""
+    dev = pair(tmp_path, effects=(1, 1), targets={"first": "development"})
+    study = register(ledger, dev)
+    ledger.ingest(dev)
+    check = pair(
+        tmp_path / "sealed",
+        scope="confirmation",
+        targets={"first": "development"},
+    )
+    for group, targets in [
+        ("other", ("first",)),
+        ("development", ()),
+        ("development", ("second",)),
+    ]:
+        changed = pair(
+            tmp_path / group / str(len(targets)),
+            scope="confirmation",
+            targets=dict.fromkeys(targets, group),
+        )
+        with pytest.raises(ValueError):
+            ledger.lock(study, "AB", "first", changed / "plan.json")
+    with pytest.raises(ValueError, match="primary"):
+        ledger.lock(study, "AB", "second", check / "plan.json")
+    ledger.lock(study, "AB", "first", check / "plan.json")
+    assert ledger.confirm(check)["outcome"] == "recommend"
+
+
+def test_same_metric_across_references(ledger, tmp_path):
+    """A neutral second reference prevents confirmation of a primary gain."""
+    plan = {
+        "project": "comparison",
+        "protocol": {"version": 1},
+        "budget": 1,
+        "coordinates": [
+            {"group": group, "key": "quality", "role": "target"}
+            for group in ("incumbent", "redraw")
+        ],
+        "gates": [],
+    }
+    for scope, gain in (("development", 1), ("confirmation", 0)):
+        rows = [
+            {**metric, "delta": delta, "verdict": "gain" if delta else "neutral"}
+            for metric, delta in zip(plan["coordinates"], (1, gain), strict=True)
+        ]
+        bundle(
+            tmp_path / scope,
+            {**plan, "scope": scope, "units": [scope]},
+            "base",
+            "candidate",
+            rows,
+            [],
+            {"scores": [1, gain]},
+        )
+    dev = tmp_path / "development"
+    study = register(ledger, dev)
+    ledger.ingest(dev)
+    check = tmp_path / "confirmation"
+    ledger.lock(study, "candidate", "quality", check / "plan.json")
+    assert ledger.confirm(check)["outcome"] == "hold"

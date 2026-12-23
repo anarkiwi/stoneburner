@@ -8,8 +8,13 @@ def required(report):
     return {
         (r["group"], r["key"]): r
         for r in report["coordinates"]
-        if r["role"] == "required"
+        if r["role"] in ("required", "target")
     }
+
+
+def targets(manifest):
+    """Coordinates that each need a gain in a plan or report."""
+    return {key for key, row in required(manifest).items() if row["role"] == "target"}
 
 
 def decide(report):
@@ -22,6 +27,7 @@ def decide(report):
         return sorted(key for key, row in effects.items() if row["verdict"] == verdict)
 
     gains, losses, unknown = map(keys, ("gain", "loss", "untested"))
+    unmet = sorted(targets(report).difference(gains))
     gates = {g["key"]: g["verdict"] for g in report["gates"] if g["verdict"] != "pass"}
     if "fail" in gates.values():
         decision = "quarantine"
@@ -29,7 +35,7 @@ def decide(report):
         decision = "blocked"
     elif unknown or gates:
         decision = "incomplete"
-    elif gains:
+    elif gains and not unmet:
         decision = "nominate"
     else:
         decision = "retain"
@@ -38,6 +44,7 @@ def decide(report):
         "gains": gains,
         "losses": losses,
         "unknown": unknown,
+        "unmet_targets": unmet,
         "gates": gates,
     }
 
