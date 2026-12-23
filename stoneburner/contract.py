@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from jsonpointer import EndOfList, JsonPointerException, resolve_pointer
 from jsonschema import Draft202012Validator, FormatChecker
 
 from .exact import effects
@@ -46,6 +47,7 @@ def bundle(
         "evidence": "urn:sha256:" + digest(raw),
     }
     validate(plan, comparison)
+    validate_evidence(comparison, raw)
     for name, data in (
         ("plan", manifest),
         ("evidence", raw),
@@ -103,3 +105,28 @@ def exact_bundle(directory, plan, baseline, candidate, measurements, gates, evid
         gates,
         {"measurements": measurements, "native": evidence},
     )
+
+
+def witnesses(row, evidence):
+    """Resolve only the native evidence explicitly referenced by this verdict."""
+    result = {}
+    for path in row.get("witnesses", ()):
+        try:
+            value = resolve_pointer(evidence, path)
+        except JsonPointerException:
+            raise ValueError("unresolved evidence pointer") from None
+        if isinstance(value, EndOfList):
+            raise ValueError("unresolved evidence pointer")
+        result[path] = value
+    return result
+
+
+def validate_evidence(report, raw):
+    """Check referenced nodes against the exact serialized document."""
+    evidence = json.loads(raw)
+    if not isinstance(evidence, dict):
+        raise ValueError("expected native evidence object")
+    for rows in (report["coordinates"], report["gates"]):
+        for row in rows:
+            witnesses(row, evidence)
+    return evidence

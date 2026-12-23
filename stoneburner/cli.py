@@ -29,6 +29,15 @@ def parser():
     commands.add_parser("history", help="list development attempts").add_argument(
         "study"
     )
+    explain = commands.add_parser(
+        "explain", help="inspect development verdict evidence"
+    )
+    explain.add_argument("study")
+    explain.add_argument("arm")
+    explain.add_argument("--revision", type=int)
+    select = explain.add_mutually_exclusive_group(required=True)
+    select.add_argument("--coordinate", nargs=2, metavar=("GROUP", "KEY"))
+    select.add_argument("--gate")
     ask = commands.add_parser("ask", help="reserve the next proposal")
     ask.add_argument("study")
     ask.add_argument("proposals", type=Path)

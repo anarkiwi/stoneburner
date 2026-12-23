@@ -19,16 +19,18 @@ plan = {
 base = [6, 4]
 for arm, values in {"A": [2, 5], "B": [7, 4], "AB": [3, 4]}.items():
     rows = []
-    for metric, before, after in zip(metrics, base, values, strict=True):
+    for i, (metric, before, after) in enumerate(zip(metrics, base, values, strict=True)):
         delta = before - after
         verdict = "gain" if delta > 0 else "loss" if delta < 0 else "neutral"
-        rows.append({**metric, "delta": delta, "verdict": verdict})
+        rows.append({**metric, "delta": delta, "verdict": verdict,
+                     "witnesses": [f"/before/{i}", f"/after/{i}"]})
     bundle(arm, plan, "base", arm, rows, [{"key": "replay", "verdict": "pass"}],
            {"before": base, "after": values})
 PY
 sb=(stoneburner --db example.sqlite)
 study=$("${sb[@]}" register A/plan.json base | jq -er .)
 "${sb[@]}" import A B
+"${sb[@]}" explain "$study" A --coordinate y defects
 "${sb[@]}" show "$study"
 echo '[{"arm":"AB","source":"combine","parents":["A","B"]}]' > proposals.json
 token=$("${sb[@]}" ask "$study" proposals.json | jq -er .token)
@@ -88,6 +90,36 @@ For exact comparisons, set `protocol.stoneburner_exact_v1` to a map from every m
 Supply one JSON pair per planned group and key, for example `{"clock":{"inputs":[9,8],"probes":[2,8]}}`. Each pair contains the baseline integer followed by the candidate integer. With both metrics minimized the deltas are +1 and −6. A required inputs gain can qualify even when diagnostic probes increase. An increase in required probes would block nomination.
 
 The helper records the pairs under `measurements` and the original evidence under `native`. On import and confirmation the coordinator recomputes every effect in plan order. The first complete development import pins all baseline values for that study and incumbent revision, including diagnostics. A changed baseline aborts the import. Use a fresh plan for changed inputs. Keep variable measurements such as wall time in native evidence. Adapters remain responsible for input identity, measurements, replay and gate verdicts. Report failed runs with the ordinary invalid bundle.
+
+## Inspect a decision
+
+In the example, `explain` returns A’s loss on y and the counts 4 and 5
+from `/before/1` and `/after/1`. A worker can also attach a pair of replay
+records to a failed gate.
+
+```python
+gate = {"key": "replay", "verdict": "fail",
+        "witnesses": ["/baseline/replay", "/trial/replay"]}
+```
+
+Use `stoneburner --db example.sqlite explain STUDY ARM --gate replay`
+or `ledger.explain(study, arm, gate="replay")`. For a coordinate, pass
+`coordinate=(group, key)`. The default revision is the current one.
+Supply `--revision N` to inspect an older development decision.
+
+With `exact_bundle`, native gate pointers start at `/native`.
+Each optional witnesses array contains unique, nonempty JSON Pointers
+into evidence.json. Escape `~` as `~0` and `/` as `~1` within field names.
+Bundle creation and import reject unresolved references. Choose small,
+relevant records such as an instruction, decision path or trace mismatch.
+The adapter controls what a reference reveals. Only give this command to
+users authorized to see development evidence.
+
+The lookup verifies the stored evidence digest and returns the verdict row
+and only its referenced values. Rows without references return an empty
+witness map. Completed development arms remain inspectable after quarantine.
+Pending attempts, invalid results and sealed comparisons are unavailable.
+Witnesses have no effect on qualification, ranking or budget.
 
 ## Replace the example with workers
 
