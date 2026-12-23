@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from . import protected
 from .analysis import decide, explore, required, targets
 from .exact import PROTOCOL, directions, effects
 from .contract import (
@@ -44,7 +45,11 @@ def read_plan(path):
     plan = json.loads(data)
     PLAN.validate(plan)
     keyed(plan["coordinates"])
-    if PROTOCOL in plan["protocol"]:
+    if protected.PROTOCOL in plan["protocol"]:
+        if PROTOCOL in plan["protocol"]:
+            raise ValueError("choose one paired measurement protocol")
+        protected.planned(plan)
+    elif PROTOCOL in plan["protocol"]:
         directions(plan)
     return digest(data), data, plan
 
@@ -66,6 +71,13 @@ def read_report(root, study, plan):
         if encode(rows) != encode(observed):
             raise ValueError("comparison differs from exact measurements")
         fingerprint = digest(encode(reference))
+    if protected.PROTOCOL in plan["protocol"] and report["status"] == "complete":
+        expected = protected.effects(
+            plan, evidence.get("before"), evidence.get("after")
+        )
+        if sorted(report["coordinates"], key=encode) != sorted(expected, key=encode):
+            raise ValueError("protected effects disagree with evidence")
+        fingerprint = digest(encode(evidence["before"]))
     return report, data, fingerprint
 
 
