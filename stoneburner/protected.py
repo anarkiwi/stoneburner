@@ -1,0 +1,82 @@
+"""Directional effects for exact, paired integer measurements."""
+
+from .contract import bundle, keyed
+
+PROTOCOL = "stoneburner_protected_v1"
+
+
+def protected_coordinates(metrics):
+    """Plan separate required totals for improvements and regressions."""
+    if (
+        not isinstance(metrics, dict)
+        or not metrics
+        or any(
+            not isinstance(key, str)
+            or not key.strip()
+            or direction not in ("min", "max")
+            for key, direction in metrics.items()
+        )
+    ):
+        raise ValueError("expected metric names with min or max directions")
+    return [
+        {"group": "protected", "key": f"{key}.{effect}", "role": "required"}
+        for key in sorted(metrics)
+        for effect in ("gain", "loss")
+    ]
+
+
+def _check(mapping, expected, level):
+    if not isinstance(mapping, dict) or mapping.keys() != expected:
+        raise ValueError(f"mismatched {level}")
+
+
+def _changes(before, after, sign):
+    if not isinstance(before, dict):
+        raise ValueError("expected case mapping")
+    _check(after, before.keys(), "cases")
+    for case, old in before.items():
+        new = after[case]
+        if not isinstance(case, str) or not case.strip():
+            raise ValueError("expected nonempty case ID")
+        if any(not isinstance(v, int) or isinstance(v, bool) for v in (old, new)):
+            raise ValueError("expected integer measurements")
+        yield sign * (new - old)
+
+
+def effects(plan, before, after):
+    """Compare the same units, metrics and cases before aggregating each sign."""
+    metrics = plan["protocol"].get(PROTOCOL)
+    rows = protected_coordinates(metrics)
+    if keyed(rows) != keyed(plan["coordinates"]):
+        raise ValueError("expected protected coordinates")
+    totals = dict.fromkeys((row["key"] for row in rows), 0)
+    units = set(plan["units"])
+    for arm in (before, after):
+        _check(arm, units, "units")
+        for values in arm.values():
+            _check(values, metrics.keys(), "metrics")
+    for unit, values in before.items():
+        for key, direction in metrics.items():
+            sign = 1 if direction == "max" else -1
+            for change in _changes(values[key], after[unit][key], sign):
+                suffix = ".gain" if change > 0 else ".loss"
+                totals[key + suffix] += change
+    for row in rows:
+        delta = totals[row["key"]]
+        row.update(
+            delta=delta, verdict="gain" if delta > 0 else "loss" if delta else "neutral"
+        )
+    return rows
+
+
+def protected_bundle(directory, plan, baseline, candidate, before, after, gates):
+    """Write a comparison with the original measurements as paired evidence."""
+    return bundle(
+        directory,
+        plan,
+        baseline,
+        candidate,
+        effects(plan, before, after),
+        gates,
+        {"before": before, "after": after},
+    )

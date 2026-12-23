@@ -41,6 +41,42 @@ token=$("${sb[@]}" ask "$study" proposals.json | jq -er .token)
 
 Expect one nomination, AB. The frontier contains A and AB. B stays in history. Before AB, the shared blocker for reducing defects on x is an increase on y. After AB that intersection is empty. Inspect individual losses even when the intersection is empty.
 
+## Protect individual cases
+
+Use `protected_bundle` for deterministic integer measurements where any
+case regression must block nomination. Freeze the metric directions in
+the protocol. Each sampling unit supplies a mapping from metric name to
+case ID to integer value. A unit can contain several correlated cases.
+
+```python
+from stoneburner import protected_bundle, protected_coordinates
+
+metrics = {"correct": "max", "cost": "min"}
+plan = {
+    "project": "checks", "scope": "development", "budget": 2,
+    "protocol": {"evaluator": "checks/1", "stoneburner_protected_v1": metrics},
+    "units": ["batch"], "coordinates": protected_coordinates(metrics), "gates": [],
+}
+before = {"batch": {"correct": {"a": 1, "b": 0, "c": 0}, "cost": {"total": 7}}}
+after = {"batch": {"correct": {"a": 0, "b": 1, "c": 1}, "cost": {"total": 6}}}
+protected_bundle("mixed", plan, "base", "mixed", before, after, [])
+```
+
+The decision is blocked. The required coordinate `correct.gain` is +2,
+`correct.loss` is −1 and `cost.gain` is +1. Each coordinate sums the
+magnitude of changes in its direction with losses signed negative.
+Use binary measurements for counts. Use a single case for a unit total
+when only the total needs protection. Every declared metric may supply
+a primary gain, for example `correct.gain` at confirmation.
+
+Both arms must cover the planned units and metrics, with matching
+nonempty string case IDs per unit and metric. Empty case maps are allowed
+when a metric has no applicable cases. The adapter must independently
+check expected case coverage, incumbent consistency across runs and
+validity of the measurements. Import and confirmation recompute the
+coordinates from the paired evidence. Keep the ledger and bundles private.
+Use the general adapter for statistical decisions on sampled data.
+
 ## Adapter contract
 
 Freeze [plan.json](../stoneburner/plan.schema.json) before execution with `stoneburner.contract.encode(plan)`. The study ID hashes exact bytes. Reformatting changes it. Keep protocol invariant across cohorts. Include evaluator and adapter versions, resource bounds, seeds, pairing, fidelity and statistical rules. Put cohort-specific provenance in a separate top-level field. Use stable independent sampling IDs in units. Include all expected coordinates and gate names. Use immutable source, build and configuration identifiers for arms. The short example names are for demonstration.

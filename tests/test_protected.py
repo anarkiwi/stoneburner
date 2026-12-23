@@ -1,0 +1,106 @@
+"""Paired integer observations retain regressions within a sampling unit."""
+
+import json
+from copy import deepcopy
+
+import pytest
+
+from stoneburner import protected_bundle, protected_coordinates
+from stoneburner.ledger import Ledger
+
+
+@pytest.fixture(name="plan")
+def exact_plan():
+    """Use opposite metric orientations over the same units."""
+    metrics = {"hits": "max", "errors": "min"}
+    return {
+        "project": "demo",
+        "scope": "development",
+        "protocol": {"stoneburner_protected_v1": metrics},
+        "units": ["one", "two"],
+        "budget": 2,
+        "coordinates": protected_coordinates(metrics),
+        "gates": [],
+    }
+
+
+BEFORE = {
+    "one": {"hits": {"a": 1, "b": 0}, "errors": {"x": 5}},
+    "two": {"hits": {}, "errors": {"x": 2}},
+}
+
+
+def test_hidden_loss(tmp_path, plan):
+    """Separate opposed deltas even when each metric improves in total."""
+    after = {
+        "two": {"hits": {}, "errors": {"x": 3}},
+        "one": {"hits": {"b": 3, "a": 0}, "errors": {"x": 1}},
+    }
+    arm = tmp_path / "mixed"
+    report = protected_bundle(arm, plan, "base", "mixed", BEFORE, after, [])
+    assert {r["key"]: r["delta"] for r in report["coordinates"]} == {
+        "hits.gain": 3,
+        "hits.loss": -1,
+        "errors.gain": 4,
+        "errors.loss": -1,
+    }
+    evidence = json.loads((arm / "evidence.json").read_bytes())
+    assert evidence["before"] == BEFORE
+    assert evidence["after"] == after
+    ledger = Ledger(tmp_path / "study.sqlite")
+    try:
+        study = ledger.register(arm / "plan.json", "base")
+        assert ledger.ingest(arm)["decision"] == "blocked"
+        after["one"]["hits"]["a"] = 1
+        after["two"]["errors"]["x"] = 2
+        clean = tmp_path / "clean"
+        protected_bundle(clean, plan, "base", "clean", BEFORE, after, [])
+        assert ledger.ingest(clean)["decision"] == "nominate"
+        assert ledger.show(study)["nominations"] == ["clean"]
+    finally:
+        ledger.db.close()
+
+
+@pytest.mark.parametrize("keys", [("one",), ("one", "hits"), ("one", "hits", "a")])
+def test_wrong_identity(tmp_path, plan, keys):
+    """Matching counts cannot establish pairing."""
+    after = deepcopy(BEFORE)
+    level = after
+    for key in keys[:-1]:
+        level = level[key]
+    level["other"] = level.pop(keys[-1])
+    with pytest.raises(ValueError):
+        protected_bundle(tmp_path, plan, "base", "bad", BEFORE, after, [])
+
+
+@pytest.mark.parametrize("value", [True, 1.0, "1", None])
+def test_invalid_value(tmp_path, plan, value):
+    """Reject implicit numeric conversions."""
+    after = deepcopy(BEFORE)
+    after["one"]["hits"]["a"] = value
+    with pytest.raises(ValueError):
+        protected_bundle(tmp_path, plan, "base", "bad", BEFORE, after, [])
+
+
+def test_invalid_plan(tmp_path, plan):
+    """A missing effect or an unknown orientation invalidates the comparison."""
+    plan["coordinates"].pop()
+    with pytest.raises(ValueError):
+        protected_bundle(tmp_path, plan, "base", "bad", BEFORE, BEFORE, [])
+    with pytest.raises(ValueError):
+        protected_coordinates({"hits": "either"})
+
+
+def test_import_verifies_evidence(tmp_path, plan):
+    """A valid digest alone cannot authorize a claimed gain."""
+    path = tmp_path / "pair"
+    report = protected_bundle(path, plan, "base", "candidate", BEFORE, BEFORE, [])
+    report["coordinates"][0].update(delta=1, verdict="gain")
+    (path / "comparison.json").write_text(json.dumps(report), encoding="utf-8")
+    store = Ledger(tmp_path / "test.sqlite")
+    try:
+        store.register(path / "plan.json", "base")
+        with pytest.raises(ValueError, match="disagree"):
+            store.ingest(path)
+    finally:
+        store.db.close()
