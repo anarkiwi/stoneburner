@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from . import protected
 from .analysis import decide, explore, required, targets
-from .exact import PAIRED, PROTOCOL, directions, effects
+from .exact import PAIRED, PROTOCOL, REAL, directions, effects
 from .contract import (
     PLAN,
     decode,
@@ -48,12 +48,10 @@ def read_plan(path):
     keyed(plan["coordinates"])
     if PAIRED in plan["protocol"] and PROTOCOL not in plan["protocol"]:
         raise ValueError("paired conditions require exact measurements")
-    if protected.PROTOCOL in plan["protocol"]:
-        if PROTOCOL in plan["protocol"]:
-            raise ValueError("choose one paired measurement protocol")
+    if REAL in plan["protocol"] or PROTOCOL in plan["protocol"]:
+        directions(plan, REAL if REAL in plan["protocol"] else PROTOCOL)
+    elif protected.PROTOCOL in plan["protocol"]:
         protected.planned(plan)
-    elif PROTOCOL in plan["protocol"]:
-        directions(plan)
     return digest(data), data, plan
 
 
@@ -69,12 +67,19 @@ def read_report(root, study, plan):
 
 
 def verify_measurements(plan, report, evidence):
-    """Check integer effects by identity and fingerprint their reference."""
+    """Check paired effects by identity and fingerprint their reference."""
     if report["status"] != "complete":
         return None
-    if PROTOCOL in plan["protocol"]:
-        rows, reference = effects(plan, evidence.get("measurements"))
-        error = "comparison differs from exact measurements"
+    real = REAL in plan["protocol"]
+    if real or PROTOCOL in plan["protocol"]:
+        rows, reference = effects(
+            plan, evidence.get("measurements"), REAL if real else PROTOCOL
+        )
+        error = (
+            "comparison differs from real measurements"
+            if real
+            else "comparison differs from exact measurements"
+        )
     elif protected.PROTOCOL in plan["protocol"]:
         reference = evidence.get("before")
         rows = protected.effects(plan, reference, evidence.get("after"))
@@ -82,13 +87,17 @@ def verify_measurements(plan, report, evidence):
     else:
         return None
 
-    expected = {(r["group"], r["key"]): (r["verdict"], r.get("delta")) for r in rows}
+    expected = {(r["group"], r["key"]): r for r in rows}
     for row in report["coordinates"]:
         delta = row.get("delta")
-        if ("delta" in row and not isinstance(delta, int)) or (
-            row["verdict"],
-            delta,
-        ) != expected[row["group"], row["key"]]:
+        wanted = expected[row["group"], row["key"]]
+        if real and row.get("witnesses") != wanted["witnesses"]:
+            raise ValueError("expected a witness for the measured pair")
+        if (
+            ("delta" in row and not isinstance(delta, float if real else int))
+            or row["verdict"] != wanted["verdict"]
+            or delta != wanted.get("delta")
+        ):
             raise ValueError(error)
     return digest(encode(reference))
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from jsonpointer import EndOfList, JsonPointerException, resolve_pointer
 from jsonschema import Draft202012Validator, FormatChecker
 
-from .exact import effects
+from .exact import REAL, effects
 
 
 def encode(value):
@@ -138,6 +138,20 @@ def exact_bundle(
             coordinate = row["group"], row["key"]
             if coordinate in witnesses:
                 row["witnesses"] = witnesses[coordinate]
+    return _paired(
+        directory, plan, baseline, candidate, rows, measurements, gates, evidence
+    )
+
+
+def real_bundle(directory, plan, baseline, candidate, measurements, gates, evidence):
+    """Export paired finite floats with a witness for each deterministic effect."""
+    rows, _ = effects(plan, measurements, REAL)
+    return _paired(
+        directory, plan, baseline, candidate, rows, measurements, gates, evidence
+    )
+
+
+def _paired(directory, plan, baseline, candidate, rows, measurements, gates, evidence):
     return bundle(
         directory,
         plan,
