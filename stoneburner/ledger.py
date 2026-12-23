@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from . import protected
 from .analysis import decide, explore, required, targets
-from .exact import PROTOCOL, directions, effects
+from .exact import PAIRED, PROTOCOL, directions, effects
 from .contract import (
     PLAN,
     decode,
@@ -46,6 +46,8 @@ def read_plan(path):
     plan = decode(data)
     PLAN.validate(plan)
     keyed(plan["coordinates"])
+    if PAIRED in plan["protocol"] and PROTOCOL not in plan["protocol"]:
+        raise ValueError("paired conditions require exact measurements")
     if protected.PROTOCOL in plan["protocol"]:
         if PROTOCOL in plan["protocol"]:
             raise ValueError("choose one paired measurement protocol")
@@ -80,13 +82,13 @@ def verify_measurements(plan, report, evidence):
     else:
         return None
 
-    expected = {(r["group"], r["key"]): (r["verdict"], r["delta"]) for r in rows}
+    expected = {(r["group"], r["key"]): (r["verdict"], r.get("delta")) for r in rows}
     for row in report["coordinates"]:
         delta = row.get("delta")
-        if (
-            not isinstance(delta, int)
-            or (row["verdict"], delta) != expected[row["group"], row["key"]]
-        ):
+        if ("delta" in row and not isinstance(delta, int)) or (
+            row["verdict"],
+            delta,
+        ) != expected[row["group"], row["key"]]:
             raise ValueError(error)
     return digest(encode(reference))
 
