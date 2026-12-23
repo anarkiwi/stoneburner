@@ -75,10 +75,12 @@ def explore(reports):
     decisions = {}
     vectors = {}
     verdicts = {}
+    exclusions = {}
     for report in reports:
         arm = report["candidate"]
         result = decide(report)
         decisions[arm] = result
+        exclusions[arm] = result["decision"]
         if result["decision"] in ("invalid", "quarantine"):
             continue
         for gain in result["gains"]:
@@ -90,7 +92,11 @@ def explore(reports):
         baseline = report["baseline"]
         verdicts[baseline] = (0,) * len(rows)
         verdicts[arm] = tuple(VERDICT_ORDER[row["verdict"]] for row in rows)
-        if all("delta" in row for row in rows):
+        missing = [key for key, row in effects.items() if "delta" not in row]
+        if missing:
+            exclusions[arm] = {"missing_deltas": sorted(missing)}
+        else:
+            del exclusions[arm]
             vectors[baseline] = verdicts[baseline]
             vectors[arm] = tuple(row["delta"] for row in rows)
     conflicts = []
@@ -106,6 +112,7 @@ def explore(reports):
         )
     return {
         "arms": decisions,
+        "frontier_exclusions": exclusions,
         "frontier": frontier(vectors),
         "verdict_frontier": frontier(verdicts),
         "conflicts": conflicts,

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pystoneburner"
-version = "0.2.0"
+version = "0.5.0"
 description = "Paired algorithm experiments with independent exploration and promotion"
 requires-python = ">=3.12"
 dependencies = ["jsonschema[format-nongpl]>=4.18", "tqdm>=4", "jsonpointer>=3.12"]

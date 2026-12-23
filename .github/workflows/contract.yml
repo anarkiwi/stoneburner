@@ -30,4 +30,4 @@ jobs:
       - run: black --check stoneburner tests
       - run: pylint stoneburner tests
       - run: pysayme check --behaviour
-      - run: pytest -n auto --cov=stoneburner --cov-fail-under=86
+      - run: pytest -n auto --dist=worksteal --cov=stoneburner --cov-fail-under=86

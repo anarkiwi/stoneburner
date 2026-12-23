@@ -3,10 +3,17 @@
 import json
 import sqlite3
 import time
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
-from . import protected
+from jsonschema import ValidationError
+from tqdm import tqdm
+
+from .repair import Repairs, replay
+
+from . import campaign, protected
 from .analysis import decide, explore, required, targets
 from .exact import CENSORED, PAIRED, PROTOCOL, REAL, directions, effects
 from .contract import (
@@ -17,7 +24,7 @@ from .contract import (
     keyed,
     validate,
     validate_evidence,
-    witnesses,
+    witnesses as resolve_witnesses,
 )
 
 SOURCES = ("repair", "combine", "explore", "resolve")
@@ -36,6 +43,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS accepted ON attempts(study,revision,arm)
 CREATE TABLE IF NOT EXISTS locks(
  revision INTEGER PRIMARY KEY, study TEXT, arm TEXT, primary_key TEXT,
  started REAL, outcome TEXT);
+CREATE TABLE IF NOT EXISTS campaigns AS SELECT * FROM locks WHERE 0;
 CREATE TABLE IF NOT EXISTS events(at REAL, kind TEXT, details BLOB);
 """
 
@@ -132,12 +140,39 @@ def candidates(proposals, controls, used, visits, cursor):
             )
 
 
+@dataclass
+class Session:
+    """Current revision and remaining study-wide dispatch allowance."""
+
+    revision: int
+    baseline: str
+    remaining: int
+    used: set
+    active: set
+    population: Callable | None
+    book: Repairs | None = None
+
+    def observe(self, proposal, witnesses):
+        """Extend repair lineage from one newly verified comparison."""
+        if self.population is None:
+            raise ValueError("missing population projection")
+        self.book = replay(
+            self.book, self.baseline, proposal, self.population(proposal, witnesses)
+        )
+
+
 class Ledger:
     """Serialize writers before reading budget, revision or lease state."""
 
     def __init__(self, path):
         self.db = sqlite3.connect(path, isolation_level="IMMEDIATE")
         self.db.executescript(SCHEMA)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.db.close()
 
     def event(self, kind, **details):
         """Append a timestamped audit record."""
@@ -234,12 +269,36 @@ class Ledger:
             for rev, raw, expires, outcome in rows
         ]
 
-    def ask(self, study, proposals, ttl=3600):
+    def resume(self, study, *, gate=None, population=None):
+        """Recover current controls and optionally replay verified paired populations."""
+        if (gate is None) != (population is None):
+            raise ValueError("supply both gate and population")
+        with self.db:
+            self.db.execute("BEGIN")
+            _, leader, rev = self.current()
+            remaining = self.plan(study)["budget"] - self.spent(study)
+            state = Session(rev, leader, remaining, {leader}, set(), population)
+            for item in tqdm(self.history(study), unit="attempt", desc="resume"):
+                if item["revision"] != rev or item["state"] in ("expired", "invalid"):
+                    continue
+                proposal = item["proposal"]
+                arm = proposal["arm"]
+                state.used.add(arm)
+                if item["state"] == "active":
+                    state.active.add(arm)
+                elif population is not None:
+                    row = self.explain(study, arm, gate=gate, revision=rev)
+                    state.observe(proposal, row["witnesses"])
+            return state
+
+    def ask(self, study, proposals, ttl=3600, *, revision=None):
         """Rotate proposal sources, balancing visits within behavior classes."""
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             plan = self.plan(study)
             _, leader, rev = self.current()
+            if revision is not None and rev != revision:
+                raise ValueError("stale proposal revision")
             controls = set()
             used = {leader}
             visits = {}
@@ -262,13 +321,12 @@ class Ledger:
             if best is None or self.spent(study) >= plan["budget"]:
                 return None
             choice = json.loads(best[-1])
-            token = self.reserve(study, choice, ttl)
             self.db.execute(
                 "UPDATE studies SET cursor=? WHERE id=?",
                 ((SOURCES.index(choice["source"]) + 1) % len(SOURCES), study),
             )
             return {
-                "token": token,
+                "token": self.reserve(study, choice, ttl),
                 "proposal": choice,
                 "baseline": leader,
                 "study": study,
@@ -349,7 +407,17 @@ class Ledger:
                 "AND report IS NOT NULL ORDER BY rowid",
                 (study, rev),
             )
+            archive = {}
+            for raw, arm in self.db.execute(
+                "SELECT proposal,arm FROM attempts WHERE study=? AND revision=? "
+                "AND json_extract(CAST(report AS TEXT),'$.status')='complete' ORDER BY arm",
+                (study, rev),
+            ):
+                behavior = json.loads(raw).get("behavior")
+                if behavior is not None:
+                    archive.setdefault(str(behavior), []).append(arm)
             return {
+                "behaviors": archive,
                 "study": study,
                 "baseline": leader,
                 "revision": rev,
@@ -394,7 +462,7 @@ class Ledger:
             "candidate": arm,
             "evidence": report["evidence"],
             "row": row,
-            "witnesses": witnesses(row, json.loads(raw)),
+            "witnesses": resolve_witnesses(row, json.loads(raw)),
         }
 
     def lock(self, study, arm, primary, path):
@@ -411,6 +479,7 @@ class Ledger:
             ) <= set(plan["gates"]):
                 raise ValueError("changed protocol or missing gate")
 
+            campaign.coverage(dev, plan)
             goals = targets(dev)
             if goals != targets(plan):
                 raise ValueError("changed confirmation targets")
@@ -435,6 +504,7 @@ class Ledger:
                 k for _, k in result["gains"]
             }:
                 raise ValueError("requires a nominated primary gain")
+            look = campaign.advance(self.db, rev, dev)
             self.db.execute("INSERT INTO studies(id,plan) VALUES(?,?)", (target, data))
             self.db.execute(
                 "INSERT INTO locks VALUES(?,?,?,?,NULL,NULL)",
@@ -442,6 +512,7 @@ class Ledger:
             )
             self.event(
                 "lock",
+                look=look,
                 study=target,
                 development=study,
                 baseline=leader,
@@ -468,6 +539,17 @@ class Ledger:
                 "UPDATE locks SET started=? WHERE revision=?", (time.time(), rev)
             )
             self.event("access", study=study, revision=rev)
+        try:
+            return self._finish(directory, study, leader, arm, primary, rev)
+        except (OSError, ValueError, KeyError, TypeError, ValidationError):
+            with self.db:
+                self.db.execute(
+                    "UPDATE locks SET outcome='failed' WHERE revision=?", (rev,)
+                )
+                self.event("failed", revision=rev, study=study)
+            raise
+
+    def _finish(self, directory, study, leader, arm, primary, rev):
         root = Path(directory)
         actual, _, plan = read_plan(root / "plan.json")
         if actual != study:

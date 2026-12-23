@@ -120,3 +120,14 @@ class Repairs:
             return (-rate, -len(clusters), -len(item["preserve"]), item["arm"])
 
         return {"proposal": min(choices.values(), key=rank)}
+
+
+def replay(book, baseline, proposal, populations):
+    """Verify a projected reference and restore one completed observation."""
+    before, after = populations
+    if book is None:
+        book = Repairs(baseline, before)
+    elif _cases(before) != (book.groups, book.passed[baseline]):
+        raise ValueError("changed repair reference")
+    book.observe(proposal, after)
+    return book
