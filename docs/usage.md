@@ -215,3 +215,21 @@ loss < neutral < gain, with the incumbent neutral throughout. An arm
 dominates another if it ranks at least as high everywhere and higher
 somewhere. Ties survive. Both frontiers require passing gates and complete
 required and target verdicts. Neither changes nomination or confirmation.
+
+### Verify costs on paired successes
+
+Use both protocol fields to compare costs only when both runs succeed.
+
+```json
+{
+  "stoneburner_exact_v1": {"won": "max", "actions": "min", "frames": "min"},
+  "stoneburner_paired_v1": {"actions": "won", "frames": "won"}
+}
+```
+
+For each landscape, pass all three integer pairs to `exact_bundle`, including
+the actual costs of unsuccessful runs. Each conditional metric names a binary
+indicator in the same group. The indicator must be unconditional and have
+role `required` or `target`. Only a pair of ones enables the cost comparison.
+Otherwise the verdict is neutral with no delta. The ledger verifies that
+omission on import and pins every baseline measurement, including unused costs.
