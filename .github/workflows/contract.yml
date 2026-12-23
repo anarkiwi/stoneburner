@@ -22,7 +22,9 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: pip install -r requirements-dev.txt .
+      - run: |
+          git archive --format=zip --prefix=stoneburner-src/ HEAD -o "$RUNNER_TEMP/stoneburner.zip"
+          pip install -r requirements-dev.txt "$RUNNER_TEMP/stoneburner.zip"
       - run: stoneburner --help
         working-directory: /tmp
       - run: black --check stoneburner tests
