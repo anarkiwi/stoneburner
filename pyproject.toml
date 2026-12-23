@@ -3,12 +3,16 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "stoneburner"
+name = "pystoneburner"
 version = "0.1.0"
 description = "Paired algorithm experiments with independent exploration and promotion"
 requires-python = ">=3.12"
 dependencies = ["jsonschema[format-nongpl]>=4.18", "tqdm>=4", "jsonpointer>=3.12"]
 readme = "README.md"
+
+[project.urls]
+Repository = "https://github.com/anarkiwi/stoneburner"
+Documentation = "https://github.com/anarkiwi/stoneburner/blob/main/docs/usage.md"
 
 [project.scripts]
 stoneburner = "stoneburner.cli:main"
