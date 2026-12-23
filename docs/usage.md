@@ -146,3 +146,29 @@ One lock and one read are allowed per incumbent revision. A failed read consumes
 ## Scope
 
 The CLI coordinates native comparisons and project-supplied proposals. Projects retain execution, release approval, statistical testing and data access control. The optional Bayesian and diversity methods in the [design](design.md) can supply proposals externally. No optimizer dependency is required.
+
+## Explore conditional solver results
+
+For The Sentinel, use one group per landscape. Require a win comparison on
+every board. Compare actions and emulated frames only when both arms win.
+Declare that rule in the protocol and report each inapplicable cost as
+neutral without a delta. A missing run is untested.
+
+Suppose both challengers save actions on board 0. On board 42 the incumbent
+wins, A loses and B wins with unchanged costs. All other verdicts are neutral.
+
+| Arm | Board 0 actions | Board 42 win | Board 42 actions and frames |
+|---|---|---|---|
+| A | gain (3 fewer) | loss | neutral (inapplicable) |
+| B | gain (1 fewer) | neutral | neutral (unchanged) |
+
+With A alone, `show` returns an empty numeric `frontier`. Its
+`verdict_frontier` contains A and the incumbent because each beats the
+other on one coordinate. Adding B leaves only B on the verdict frontier.
+Both action gains rank equally there. Inspect the evidence for their sizes.
+
+The verdict frontier compares required and target coordinates using
+loss < neutral < gain, with the incumbent neutral throughout. An arm
+dominates another if it ranks at least as high everywhere and higher
+somewhere. Ties survive. Both frontiers require passing gates and complete
+required and target verdicts. Neither changes nomination or confirmation.
