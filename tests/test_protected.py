@@ -104,3 +104,19 @@ def test_import_verifies_evidence(tmp_path, plan):
             store.ingest(path)
     finally:
         store.db.close()
+
+
+def test_protected_target(tmp_path, plan):
+    """Cost savings alone cannot satisfy a target on hits."""
+    after = deepcopy(BEFORE)
+    after["one"]["errors"]["x"] = 0
+    for row in plan["coordinates"]:
+        if row["key"] == "hits.gain":
+            row["role"] = "target"
+    protected_bundle(tmp_path, plan, "base", "cheaper", BEFORE, after, [])
+    store = Ledger(tmp_path / "study.sqlite")
+    try:
+        store.register(tmp_path / "plan.json", "base")
+        assert store.ingest(tmp_path)["unmet_targets"] == [["protected", "hits.gain"]]
+    finally:
+        store.db.close()

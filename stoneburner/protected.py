@@ -47,7 +47,14 @@ def effects(plan, before, after):
     """Compare the same units, metrics and cases before aggregating each sign."""
     metrics = plan["protocol"].get(PROTOCOL)
     rows = protected_coordinates(metrics)
-    if keyed(rows) != keyed(plan["coordinates"]):
+    roles = keyed(plan["coordinates"])
+    for row in rows:
+        if (
+            row["key"].endswith(".gain")
+            and roles.get(("protected", row["key"])) == "target"
+        ):
+            row["role"] = "target"
+    if keyed(rows) != roles:
         raise ValueError("expected protected coordinates")
     totals = dict.fromkeys((row["key"] for row in rows), 0)
     units = set(plan["units"])

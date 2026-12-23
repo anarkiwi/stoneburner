@@ -66,8 +66,10 @@ The decision is blocked. The required coordinate `correct.gain` is +2,
 `correct.loss` is −1 and `cost.gain` is +1. Each coordinate sums the
 magnitude of changes in its direction with losses signed negative.
 Use binary measurements for counts. Use a single case for a unit total
-when only the total needs protection. Every declared metric may supply
-a primary gain, for example `correct.gain` at confirmation.
+when only the total needs protection. To demand a specific
+improvement, set the role of its gain coordinate to `target` in the plan
+and use that key, for example `correct.gain`, at confirmation. Loss
+coordinates must remain required.
 
 Both arms must cover the planned units and metrics, with matching
 nonempty string case IDs per unit and metric. Empty case maps are allowed
