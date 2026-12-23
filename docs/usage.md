@@ -259,3 +259,17 @@ indicator in the same group. The indicator must be unconditional and have
 role `required` or `target`. Only a pair of ones enables the cost comparison.
 Otherwise the verdict is neutral with no delta. The ledger verifies that
 omission on import and pins every baseline measurement, including unused costs.
+
+### Distinguish censoring from failure
+
+For paired exact studies, set `protocol.stoneburner_censored_v1` to `true`
+to allow an unknown binary outcome. Use JSON `null` for a timeout on
+either side. Its indicator and dependent metrics become untested without
+numeric deltas. A known failure remains zero and participates in the
+coverage comparison. Costs may be null on failed or censored sides only.
+
+For example, given `{"lines":"lifted"}` as the paired conditions,
+`{"lifted":[0,1],"lines":[null,80]}` reports a coverage gain and neutral
+line count. Replacing the zero with null leaves both effects unresolved.
+Both pairs are mandatory. The ledger pins nulls in the baseline. Start a
+fresh study to substitute matched retry results.

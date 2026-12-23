@@ -116,3 +116,45 @@ def test_guard_contract(plan, results):
     del results["42"]["won"]
     with pytest.raises(ValueError):
         effects(plan, results)
+
+
+def test_censored(tmp_path, plan, results):
+    """A timeout on a case with a new solution cannot count as an improvement."""
+    results["335"] = {"cost": [None, 12], "won": [None, 1]}
+    with pytest.raises(ValueError):
+        effects(plan, results)
+    plan["protocol"]["stoneburner_censored_v1"] = True
+    directory = export(tmp_path / "trial", plan, results)
+    ledger = Ledger(tmp_path / "ledger.sqlite")
+    with closing(ledger.db):
+        study = ledger.register(directory / "plan.json", "base")
+        path = directory / "comparison.json"
+        raw = path.read_bytes()
+        data = json.loads(raw)
+        data["coordinates"][-1]["verdict"] = "neutral"
+        path.write_text(json.dumps(data), encoding="utf8")
+        with pytest.raises(ValueError, match="exact measurements"):
+            ledger.ingest(directory)
+        path.write_bytes(raw)
+        result = ledger.ingest(directory)
+        assert result["decision"] == "incomplete"
+        assert result["unknown"] == [["335", "cost"], ["335", "won"]]
+        assert ledger.show(study)["verdict_frontier"] == []
+        results["335"]["won"][0] = 0
+        with pytest.raises(ValueError, match="baseline measurements"):
+            ledger.ingest(export(tmp_path / "drift", plan, results))
+
+
+def test_missing_cost(plan, results):
+    """Failed attempts have no measured cost, successful attempts still require one."""
+    plan["protocol"]["stoneburner_censored_v1"] = True
+    results["335"]["cost"][0] = None
+    rows, _ = effects(plan, results)
+    assert rows[2]["verdict"] == "neutral" and "delta" not in rows[2]
+    assert rows[3]["delta"] == 1
+    results["335"]["cost"][1] = None
+    with pytest.raises(ValueError):
+        effects(plan, results)
+    del plan["protocol"]["stoneburner_paired_v1"]
+    with pytest.raises(ValueError, match="paired conditions"):
+        effects(plan, results)

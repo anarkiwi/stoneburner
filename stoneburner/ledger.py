@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from . import protected
 from .analysis import decide, explore, required, targets
-from .exact import PAIRED, PROTOCOL, REAL, directions, effects
+from .exact import CENSORED, PAIRED, PROTOCOL, REAL, directions, effects
 from .contract import (
     PLAN,
     decode,
@@ -46,7 +46,9 @@ def read_plan(path):
     plan = decode(data)
     PLAN.validate(plan)
     keyed(plan["coordinates"])
-    if PAIRED in plan["protocol"] and PROTOCOL not in plan["protocol"]:
+    if {CENSORED, PAIRED}.intersection(plan["protocol"]) and PROTOCOL not in plan[
+        "protocol"
+    ]:
         raise ValueError("paired conditions require exact measurements")
     if REAL in plan["protocol"] or PROTOCOL in plan["protocol"]:
         directions(plan, REAL if REAL in plan["protocol"] else PROTOCOL)
