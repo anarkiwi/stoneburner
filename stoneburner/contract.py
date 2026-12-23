@@ -118,9 +118,26 @@ def validate(plan, report):
         raise ValueError("comparison does not match planned coordinates and gates")
 
 
-def exact_bundle(directory, plan, baseline, candidate, measurements, gates, evidence):
+def exact_bundle(
+    directory,
+    plan,
+    baseline,
+    candidate,
+    measurements,
+    gates,
+    evidence,
+    *,
+    witnesses=None,  # pylint: disable=redefined-outer-name
+):
     """Export integer pairs and native evidence under a frozen exact protocol."""
     rows, _ = effects(plan, measurements)
+    if witnesses is not None:
+        if witnesses.keys() - keyed(rows).keys():
+            raise ValueError("unplanned witness coordinate")
+        for row in rows:
+            coordinate = row["group"], row["key"]
+            if coordinate in witnesses:
+                row["witnesses"] = witnesses[coordinate]
     return bundle(
         directory,
         plan,
