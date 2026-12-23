@@ -273,3 +273,33 @@ For example, given `{"lines":"lifted"}` as the paired conditions,
 line count. Replacing the zero with null leaves both effects unresolved.
 Both pairs are mandatory. The ledger pins nulls in the baseline. Start a
 fresh study to substitute matched retry results.
+
+## Directed repairs
+
+Use `stoneburner.Repairs` beside a development ledger. Give each measured
+case a stable key, cluster and Boolean result. Repeat the same population
+for each arm. Include fold, metric and replicate in the key as needed.
+The caller supplies legal interventions and the cases they target.
+
+```python
+from stoneburner import Repairs
+
+book = Repairs("base", [("a", "x", True), ("b", "y", False)])
+book.observe({"arm": "trial"}, [("a", "x", False), ("b", "y", True)])
+next_step = book.plan([("child", "trial", "adjust", ["a"])], remaining=1)
+proposal = next_step["proposal"]
+result = book.observe(proposal, [("a", "x", True), ("b", "y", True)])
+assert result["progress"]
+```
+
+Pass the selected proposal to `Ledger.ask` and evaluate the returned
+lease. Keep the proposal and paired cases in native bundle evidence to
+reconstruct the book by replaying observations in order. The in-memory
+history reports changes against parent and baseline. Restoring at least
+one target without losing a parent success counts as progress. Rank by
+the intervention's Laplace-smoothed progress frequency, distinct target
+clusters, preserved gains and stable ID. The rank is exploratory. Use
+the normal verified comparisons for nomination and independent confirmation
+for promotion. Remove interventions failing replication from the legal
+options. On exhaustion or zero budget, `plan` returns a stop reason and
+the outstanding losses by arm.
