@@ -82,6 +82,14 @@ and match effects by group and key regardless of report order. Evidence
 pointers can accompany any effect, including a protected loss. Keep the ledger and bundles private.
 Use the general adapter for statistical decisions on sampled data.
 
+Pass `case_witnesses=True` to `protected_bundle` to link each nonzero
+effect to its contributing cases. For example, after importing the mixed
+comparison above with this option, `explain STUDY mixed --coordinate
+protected correct.loss` returns the before and after values for case
+`a` only. Pointers are sorted and escaped as JSON Pointer tokens. The
+default omits links to keep reports small. Both modes store the same
+paired evidence and enforce the same decision rules.
+
 ## Adapter contract
 
 Freeze [plan.json](../stoneburner/plan.schema.json) before execution with `stoneburner.contract.encode(plan)`. The study ID hashes exact bytes. Reformatting changes it. Use unique JSON object keys and finite numbers in all files. Keep protocol invariant across cohorts. Include evaluator and adapter versions, resource bounds, seeds, pairing, fidelity and statistical rules. Put cohort-specific provenance in a separate top-level field. Use stable independent sampling IDs in units. Include all expected coordinates and gate names. Use immutable source, build and configuration identifiers for arms. The short example names are for demonstration.

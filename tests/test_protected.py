@@ -165,3 +165,65 @@ def test_protected_witness(tmp_path, plan):
         }
     finally:
         store.db.close()
+
+
+def test_case_witnesses(tmp_path, plan):
+    """Keep paired evidence local to its direction and stable across mapping order."""
+    unit, metric = "a/b", "cost~per/item"
+    plan["units"] = [unit]
+    metrics = {metric: "min"}
+    plan["protocol"]["stoneburner_protected_v1"] = metrics
+    plan["coordinates"] = protected_coordinates(metrics)
+    before = {"x~/": 1, "same": 4, "z": 3, "a": 2}
+    after = {"a": 1, "z": 0, "same": 4, "x~/": 7}
+
+    def export(name, old, new):
+        return protected_bundle(
+            tmp_path / name,
+            plan,
+            "base",
+            "trial",
+            {unit: {metric: old}},
+            {unit: {metric: new}},
+            [],
+            case_witnesses=True,
+        )
+
+    report = export("pair", before, after)
+    assert report == export(
+        "reverse", dict(reversed(before.items())), dict(reversed(after.items()))
+    )
+    rows = {r["key"]: r["witnesses"] for r in report["coordinates"]}
+    assert set(rows[metric + ".gain"]) == {
+        f"/{arm}/a~1b/cost~0per~1item/{case}"
+        for arm in ("before", "after")
+        for case in ("a", "z")
+    }
+    expected = {
+        "/before/a~1b/cost~0per~1item/x~0~1": 1,
+        "/after/a~1b/cost~0per~1item/x~0~1": 7,
+    }
+    assert set(rows[metric + ".loss"]) == set(expected)
+    store = Ledger(tmp_path / "study.sqlite")
+    try:
+        study = store.register(tmp_path / "pair" / "plan.json", "base")
+        store.ingest(tmp_path / "pair")
+        result = store.explain(
+            study, "trial", coordinate=("protected", metric + ".loss")
+        )
+        assert result["witnesses"] == expected
+    finally:
+        store.db.close()
+
+
+def test_optional_witnesses(tmp_path, plan):
+    """The default omits pointers and unchanged rows never need evidence links."""
+    after = deepcopy(BEFORE)
+    after["two"]["errors"]["x"] = 3
+    args = (plan, "base", "trial", BEFORE, after, [])
+    plain = protected_bundle(tmp_path / "plain", *args)
+    assert all("witnesses" not in row for row in plain["coordinates"])
+    linked = protected_bundle(tmp_path / "linked", *args, case_witnesses=True)
+    assert {row["key"] for row in linked["coordinates"] if "witnesses" in row} == {
+        "errors.loss"
+    }
