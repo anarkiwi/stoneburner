@@ -130,6 +130,8 @@ For exact comparisons, set `protocol.stoneburner_exact_v1` to a map from every m
 
 Supply one JSON pair per planned group and key, for example `{"clock":{"inputs":[9,8],"probes":[2,8]}}`. Each pair contains the baseline integer followed by the candidate integer. With both metrics minimized the deltas are +1 and −6. A required inputs gain can qualify even when diagnostic probes increase. An increase in required probes would block nomination.
 
+Pass the optional keyword argument `witnesses={("clock", "inputs"): ["/measurements/clock/inputs", "/native/route"]}` to link an effect to its measured pair and a route in the supplied evidence. Keys are planned (group, metric) tuples. Every pointer must resolve in the exported evidence document. Use `explain` to retrieve those values after import.
+
 The helper records the pairs under `measurements` and the original evidence under `native`. On import and confirmation the coordinator recomputes every effect in plan order. The first complete development import pins all baseline values for that study and incumbent revision, including diagnostics. A changed baseline aborts the import. Use a fresh plan for changed inputs. Keep variable measurements such as wall time in native evidence. Adapters remain responsible for input identity, measurements, replay and gate verdicts. Report failed runs with the ordinary invalid bundle.
 
 ## Inspect a decision

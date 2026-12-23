@@ -9,7 +9,7 @@ from stoneburner import exact_bundle
 from stoneburner.ledger import Ledger
 
 
-def export(root, arm="trial", *, scope="development", cost=8, gain=1):
+def export(root, arm="trial", *, scope="development", cost=8, gain=1, witnesses=None):
     """Pair a route gain with increased diagnostic work."""
     plan = {
         "project": "routes",
@@ -39,6 +39,7 @@ def export(root, arm="trial", *, scope="development", cost=8, gain=1):
         measurements,
         [{"key": "replay", "verdict": "pass"}],
         {"witness": "route"},
+        witnesses=witnesses,
     )
     return directory
 
@@ -107,11 +108,12 @@ def test_inventory(tmp_path):
 
 def test_exact_witness(tmp_path):
     """A pointer can identify the measured pair without overriding its effect."""
-    path = export(tmp_path)
+    pointer = "/measurements/development/cost"
+    path = export(
+        tmp_path, witnesses={("development", "cost"): [pointer, "/native/witness"]}
+    )
     report = path / "comparison.json"
     data = json.loads(report.read_bytes())
-    pointer = "/measurements/development/cost"
-    data["coordinates"][0]["witnesses"] = [pointer]
     ledger = Ledger(tmp_path / "ledger.sqlite")
     with closing(ledger.db):
         study = ledger.register(path / "plan.json", "base")
@@ -123,7 +125,16 @@ def test_exact_witness(tmp_path):
         report.write_text(json.dumps(data), encoding="utf8")
         ledger.ingest(path)
         result = ledger.explain(study, "trial", coordinate=("development", "cost"))
-        assert result["witnesses"] == {pointer: [8, 7]}
+        assert result["witnesses"] == {pointer: [8, 7], "/native/witness": "route"}
+
+
+def test_bad_witness(tmp_path):
+    """Fail before writing an unbound coordinate or pointer."""
+    with pytest.raises(ValueError, match="unplanned witness"):
+        export(tmp_path, witnesses={("unknown", "cost"): ["/native/witness"]})
+    with pytest.raises(ValueError, match="unresolved evidence"):
+        export(tmp_path, witnesses={("development", "cost"): ["/native/absent"]})
+    assert not (tmp_path / "development/trial/comparison.json").exists()
 
 
 def test_reordered_effects(tmp_path):
