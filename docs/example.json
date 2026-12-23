@@ -1,0 +1,16 @@
+{
+  "baseline": "reference-v1",
+  "candidate": "wider-search-v1",
+  "study": "3bf0638312cba85c48bb8e9f5e1a4903de03a49dfaa95032770498db48831eaf",
+  "scope": "development",
+  "status": "complete",
+  "evidence": "urn:example:paired-search:1",
+  "coordinates": [
+    {"key": "solutions", "group": "hard", "role": "required", "verdict": "gain", "delta": 1},
+    {"key": "solutions", "group": "easy", "role": "required", "verdict": "loss", "delta": -1},
+    {"key": "nodes", "group": "hard", "role": "diagnostic", "verdict": "untested"}
+  ],
+  "gates": [
+    {"key": "replay", "verdict": "pass"}
+  ]
+}
