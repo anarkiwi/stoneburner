@@ -2,6 +2,8 @@
 
 from collections import defaultdict
 
+VERDICT_ORDER = {"loss": -1, "neutral": 0, "gain": 1}
+
 
 def required(report):
     """Index required effects by reporting group and metric."""
@@ -69,6 +71,7 @@ def explore(reports):
     carriers = defaultdict(list)
     decisions = {}
     vectors = {}
+    verdicts = {}
     for report in reports:
         arm = report["candidate"]
         result = decide(report)
@@ -78,15 +81,15 @@ def explore(reports):
         for gain in result["gains"]:
             carriers[gain].append(arm)
         effects = required(report)
-        if (
-            result["unknown"]
-            or result["gates"]
-            or not effects
-            or any("delta" not in row for row in effects.values())
-        ):
+        if result["unknown"] or result["gates"] or not effects:
             continue
-        vectors[report["baseline"]] = (0,) * len(effects)
-        vectors[arm] = tuple(effects[key]["delta"] for key in sorted(effects))
+        rows = [effects[key] for key in sorted(effects)]
+        baseline = report["baseline"]
+        verdicts[baseline] = (0,) * len(rows)
+        verdicts[arm] = tuple(VERDICT_ORDER[row["verdict"]] for row in rows)
+        if all("delta" in row for row in rows):
+            vectors[baseline] = verdicts[baseline]
+            vectors[arm] = tuple(row["delta"] for row in rows)
     conflicts = []
     for gain, arms in sorted(carriers.items()):
         losses = [set(decisions[arm]["losses"]) for arm in arms]
@@ -101,6 +104,7 @@ def explore(reports):
     return {
         "arms": decisions,
         "frontier": frontier(vectors),
+        "verdict_frontier": frontier(verdicts),
         "conflicts": conflicts,
         "nominations": sorted(
             a for a, d in decisions.items() if d["decision"] == "nominate"
