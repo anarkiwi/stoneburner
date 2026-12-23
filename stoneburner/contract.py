@@ -6,6 +6,8 @@ from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
 
+from .exact import effects
+
 
 def encode(value):
     """Stable JSON bytes for files and content identifiers."""
@@ -87,3 +89,17 @@ def validate(plan, report):
         expected != actual or sorted(plan["gates"]) != sorted(gates)
     ):
         raise ValueError("comparison does not match planned coordinates and gates")
+
+
+def exact_bundle(directory, plan, baseline, candidate, measurements, gates, evidence):
+    """Export integer pairs and native evidence under a frozen exact protocol."""
+    rows, _ = effects(plan, measurements)
+    return bundle(
+        directory,
+        plan,
+        baseline,
+        candidate,
+        rows,
+        gates,
+        {"measurements": measurements, "native": evidence},
+    )

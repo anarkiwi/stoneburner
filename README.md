@@ -10,6 +10,7 @@ stoneburner --help
 ```
 
 - [Run a study and integrate a native evaluator](docs/usage.md)
+- [Deterministic integer measurements with invisisolver](docs/invisisolver.md)
 - [Design and optional search methods](docs/design.md)
 - [Plan](stoneburner/plan.schema.json) and [comparison](docs/comparison.schema.json) schemas
 

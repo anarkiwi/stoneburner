@@ -1,0 +1,105 @@
+"""Exact effects, reference stability and sealed read verification."""
+
+import json
+from contextlib import closing
+
+import pytest
+
+from stoneburner import exact_bundle
+from stoneburner.ledger import Ledger
+
+
+def export(root, arm="trial", *, scope="development", cost=8, gain=1):
+    """Pair a route gain with increased diagnostic work."""
+    plan = {
+        "project": "routes",
+        "scope": scope,
+        "units": [scope],
+        "protocol": {
+            "stoneburner_exact_v1": {"cost": "min", "work": "min", "hits": "max"}
+        },
+        "budget": 3,
+        "coordinates": [
+            {"group": scope, "key": key, "role": role}
+            for key, role in (
+                ("cost", "required"),
+                ("hits", "required"),
+                ("work", "diagnostic"),
+            )
+        ],
+        "gates": ["replay"],
+    }
+    directory = root / scope / arm
+    measurements = {scope: {"work": [3, 6], "hits": [0, gain], "cost": [cost, 7]}}
+    exact_bundle(
+        directory,
+        plan,
+        "base",
+        arm,
+        measurements,
+        [{"key": "replay", "verdict": "pass"}],
+        {"witness": "route"},
+    )
+    return directory
+
+
+def test_reference(tmp_path):
+    """Compare all candidates to the same reference, even across restarts."""
+    path = tmp_path / "ledger.sqlite"
+    first = export(tmp_path)
+    ledger = Ledger(path)
+    with closing(ledger.db):
+        study = ledger.register(first / "plan.json", "base")
+        result = ledger.ingest(first)
+        assert result["decision"] == "nominate"
+        assert result["gains"] == [["development", "cost"], ["development", "hits"]]
+    ledger = Ledger(path)
+    with closing(ledger.db):
+        with pytest.raises(ValueError, match="baseline measurements"):
+            ledger.ingest(export(tmp_path, "drift", cost=9))
+        assert ledger.ingest(export(tmp_path, "tie", gain=0))["gains"] == [
+            ["development", "cost"]
+        ]
+        assert ledger.show(study)["spent"] == 2
+        assert ledger.show(study)["frontier"] == ["trial"]
+
+
+def test_recompute(tmp_path):
+    """A changed delta is invalid even if its sign and evidence hash agree."""
+    dev = export(tmp_path)
+    sealed = export(tmp_path, scope="confirmation", cost=11)
+    ledger = Ledger(tmp_path / "ledger.sqlite")
+    with closing(ledger.db):
+        study = ledger.register(dev / "plan.json", "base")
+        ledger.ingest(dev)
+        ledger.lock(study, "trial", "cost", sealed / "plan.json")
+        for directory in (dev, sealed):
+            path = directory / "comparison.json"
+            report = json.loads(path.read_bytes())
+            report["coordinates"][0]["delta"] = 99
+            path.write_text(json.dumps(report), encoding="utf-8")
+        with pytest.raises(ValueError, match="differs from exact"):
+            ledger.ingest(dev)
+        with pytest.raises(ValueError, match="differs from exact"):
+            ledger.confirm(sealed)
+        with pytest.raises(ValueError, match="no unused"):
+            ledger.confirm(sealed)
+
+
+@pytest.mark.parametrize("bad", [True, 1.0, None, "1"])
+def test_integer_pairs(tmp_path, bad):
+    """Reject implicit numeric coercion."""
+    with pytest.raises(ValueError, match="two integers"):
+        export(tmp_path, gain=bad)
+
+
+def test_inventory(tmp_path):
+    """Reject incomplete coordinates and undeclared directions."""
+    path = export(tmp_path)
+    plan = json.loads((path / "plan.json").read_bytes())
+    for measurements in (None, {"development": {"cost": [1, 2]}}):
+        with pytest.raises(ValueError, match="expected|inventory"):
+            exact_bundle(path, plan, "base", "other", measurements, [], {})
+    plan["protocol"]["stoneburner_exact_v1"]["hits"] = "up"
+    with pytest.raises(ValueError, match="min or max"):
+        exact_bundle(path, plan, "base", "other", {}, [], {})
