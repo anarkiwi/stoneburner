@@ -1,0 +1,76 @@
+# Running a study
+
+Use one SQLite file per project on local storage with reliable file locking. Keep it private. Development reports and native evidence are stored in the database. The CLI writes JSON to stdout and progress to stderr. Examples use Bash and jq.
+
+## Try a blocked change and a combination
+
+Run in an empty directory after installing Stoneburner. This small adapter measures defect reductions on two fixed cases. The baseline has six and four defects respectively. Arm A improves the first case and harms the second. B is a dominated control. Both together improve the first without harming the second.
+
+```bash
+python - <<'PY'
+from stoneburner import bundle
+
+metrics = [{"group": case, "key": "defects", "role": "required"} for case in ("x", "y")]
+plan = {
+    "project": "example", "scope": "development", "budget": 3,
+    "protocol": {"evaluator": "defects/1", "test": "exact", "seed": 0},
+    "units": ["x", "y"], "coordinates": metrics, "gates": ["replay"],
+}
+base = [6, 4]
+for arm, values in {"A": [2, 5], "B": [7, 4], "AB": [3, 4]}.items():
+    rows = []
+    for metric, before, after in zip(metrics, base, values, strict=True):
+        delta = before - after
+        verdict = "gain" if delta > 0 else "loss" if delta < 0 else "neutral"
+        rows.append({**metric, "delta": delta, "verdict": verdict})
+    bundle(arm, plan, "base", arm, rows, [{"key": "replay", "verdict": "pass"}],
+           {"before": base, "after": values})
+PY
+sb=(stoneburner --db example.sqlite)
+study=$("${sb[@]}" register A/plan.json base | jq -er .)
+"${sb[@]}" import A B
+"${sb[@]}" show "$study"
+echo '[{"arm":"AB","source":"combine","parents":["A","B"]}]' > proposals.json
+token=$("${sb[@]}" ask "$study" proposals.json | jq -er .token)
+"${sb[@]}" import AB --token "$token"
+"${sb[@]}" history "$study"
+"${sb[@]}" show "$study"
+```
+
+Expect one nomination, AB. The frontier contains A and AB. B stays in history. Before AB, the shared blocker for reducing defects on x is an increase on y. After AB that intersection is empty. Inspect individual losses even when the intersection is empty.
+
+## Adapter contract
+
+Freeze [plan.json](../stoneburner/plan.schema.json) before execution with `stoneburner.contract.encode(plan)`. The study ID hashes exact bytes. Reformatting changes it. Keep protocol invariant across cohorts. Include evaluator and adapter versions, resource bounds, seeds, pairing, fidelity and statistical rules. Put cohort-specific provenance in a separate top-level field. Use stable independent sampling IDs in units. Include all expected coordinates and gate names. Use immutable source, build and configuration identifiers for arms. The short example names are for demonstration.
+
+The project runs its own workers and compares both arms directly under the same plan. Validate the actual inputs, scope, cost and case inventory in the adapter. Only the adapter knows how to check native results, statistical power, replay and conditional applicability. Stoneburner trusts the adapter's verdicts. Hashes detect changes to referenced bytes and do not authenticate the producer.
+
+Call `bundle` as above with an unused output directory. Supply native evidence as a JSON object including raw measurements, attested input IDs, environment, attempt provenance, resource use and any witness references. The helper writes the exact manifest, evidence.json and [comparison.json](comparison.schema.json). Use positive deltas for improvements. Keep unknowns explicit. A conditional metric can be neutral without a delta only when the plan declares it inapplicable and a separate unconditional metric measures coverage. Omitted numeric effects exclude an arm from the numeric frontier.
+
+Use `status="invalid"` with failure evidence for a crashed worker. Malformed bundles fail validation. A batch commits each import separately and can be replayed safely. A completed arm cannot be replaced within a revision and plan. Use a new study for changed settings or independently resampled comparisons. Include replicates in the native evaluation and report their paired analysis together.
+
+## Replace the example with workers
+
+Register the plan and incumbent once. Import archived pairs directly or call `ask` before each new run. A proposal file is a JSON array. Each entry needs an arm ID and a source from repair, combine, explore or resolve. Add behavior for visit balancing and optional provenance such as a hypothesis, intervention, witness and seed. A combination must name two distinct completed parent arms in the current study. The project supplies compatible implementations.
+
+The scheduler rotates sources, then prefers less visited behavior classes and breaks ties by arm ID. It returns null when nothing is eligible or the plan's attempt budget is spent. Every reservation counts, even on timeout. Use `--ttl SECONDS` to set the lease before dispatch. The default is one hour. Import the corresponding bundle with its token. On expiry, ask again for a fresh reservation. Use history for prior revisions and interrupted attempts. Use show for current comparisons. Register a new plan before resolving a question on new units or changing fidelity.
+
+## Confirmation
+
+Choose a nominated candidate and a required metric it improved. Prepare a confirmation plan with the same project and protocol, all required metric names, at least the same gates and entirely fresh units. Freeze that plan before evaluating the arms. For example, given the variables above and an independently prepared plan, run the following commands at the corresponding stages.
+
+```bash
+"${sb[@]}" lock "$study" AB defects sealed-plan.json
+# The coordinator evaluates base and AB on the locked cohort.
+"${sb[@]}" confirm sealed-pair
+# Only after a recommendation and explicit project approval.
+"${sb[@]}" accept 0 AB
+```
+
+The first argument to accept is the revision returned by confirm. Acceptance changes only the ledger. All earlier comparisons remain historical. A recommendation requires the primary metric to improve again, no required losses or unknowns and passing gates.
+
+One lock and one read are allowed per incumbent revision. A failed read consumes the look, including an incorrect path. A hold or failed read closes confirmation for that campaign. Plan a separate campaign with a fresh ledger and independent cohort for another look. The coordinator must enforce access and cumulative error budgets across ledgers. Keep sealed artifacts and database credentials away from proposers. Give them only development exports. Confirmation stores access events, a digest on successful read and the aggregate decision. It never stores the sealed result payload.
+
+## Scope
+
+The CLI coordinates native comparisons and project-supplied proposals. Projects retain execution, release approval, statistical testing and data access control. The optional Bayesian and diversity methods in the [design](design.md) can supply proposals externally. No optimizer dependency is required.

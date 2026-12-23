@@ -9,3 +9,23 @@ jobs:
       - uses: actions/checkout@v6
       - run: pipx install check-jsonschema
       - run: bash tests/contract.sh
+  coordinator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OMP_NUM_THREADS: 2
+      OPENBLAS_NUM_THREADS: 2
+      MKL_NUM_THREADS: 2
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements-dev.txt .
+      - run: stoneburner --help
+        working-directory: /tmp
+      - run: black --check stoneburner tests
+      - run: pylint stoneburner tests
+      - run: pysayme check --behaviour
+      - run: pytest -n auto --cov=stoneburner --cov-fail-under=86

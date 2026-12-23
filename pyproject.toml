@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stoneburner"
+version = "0.1.0"
+description = "Paired algorithm experiments with independent exploration and promotion"
+requires-python = ">=3.11"
+dependencies = ["jsonschema[format-nongpl]>=4.18", "tqdm>=4"]
+readme = "README.md"
+
+[project.scripts]
+stoneburner = "stoneburner.cli:main"
+
+[tool.setuptools]
+packages = ["stoneburner"]
+
+[tool.setuptools.package-data]
+stoneburner = ["*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.pysayme]
+behaviour = true
+roots = ["stoneburner", "tests"]
+requirements = "requirements.txt"
+
+[tool.pylint.design]
+max-args = 8
+max-positional-arguments = 8
+max-locals = 20

@@ -1,0 +1,385 @@
+"""Transactional study storage. Each database belongs to one project."""
+
+import json
+import sqlite3
+import time
+from pathlib import Path
+from uuid import uuid4
+
+from .analysis import decide, explore
+from .contract import PLAN, digest, encode, keyed, validate
+
+SOURCES = ("repair", "combine", "explore", "resolve")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS project(id TEXT PRIMARY KEY, leader TEXT, revision INTEGER);
+CREATE TABLE IF NOT EXISTS studies(id TEXT PRIMARY KEY, plan BLOB, cursor INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS attempts(
+ token TEXT PRIMARY KEY, study TEXT, revision INTEGER, arm TEXT, expires REAL,
+ proposal BLOB, report BLOB, evidence BLOB, outcome BLOB);
+CREATE INDEX IF NOT EXISTS history ON attempts(study, revision, arm);
+CREATE UNIQUE INDEX IF NOT EXISTS accepted ON attempts(study,revision,arm)
+ WHERE report IS NOT NULL AND json_extract(CAST(report AS TEXT),'$.status')='complete';
+CREATE TABLE IF NOT EXISTS locks(
+ revision INTEGER PRIMARY KEY, study TEXT, arm TEXT, primary_key TEXT,
+ started REAL, outcome TEXT);
+CREATE TABLE IF NOT EXISTS events(at REAL, kind TEXT, details BLOB);
+"""
+
+
+def read_plan(path):
+    """Validate the exact bytes of a frozen manifest."""
+    data = Path(path).read_bytes()
+    plan = json.loads(data)
+    PLAN.validate(plan)
+    keyed(plan["coordinates"])
+    return digest(data), data, plan
+
+
+def read_report(root, study, plan):
+    """Verify both links before allowing a decision."""
+    report = json.loads((root / "comparison.json").read_bytes())
+    data = (root / "evidence.json").read_bytes()
+    validate(plan, report)
+    if report["study"] != study or report["evidence"] != "urn:sha256:" + digest(data):
+        raise ValueError("study or evidence digest mismatch")
+    if not isinstance(json.loads(data), dict):
+        raise ValueError("expected native evidence object")
+    return report, data
+
+
+def candidates(proposals, controls, used, visits, cursor):
+    """Stream eligible proposals in a deterministic priority space."""
+    for item in proposals:
+        if not isinstance(item["arm"], str) or not item["arm"].strip():
+            raise ValueError("missing proposal arm")
+        idx = SOURCES.index(item["source"])
+        if item["source"] == "combine":
+            parents = set(item["parents"])
+            if len(parents) != 2:
+                raise ValueError("combination requires two distinct controls")
+            if not parents <= controls:
+                continue
+        if item["arm"] not in used:
+            yield (
+                (
+                    (idx - cursor) % len(SOURCES),
+                    visits.get(item.get("behavior"), 0),
+                    item["arm"],
+                    encode(item),
+                )
+            )
+
+
+class Ledger:
+    """Serialize writers before reading budget, revision or lease state."""
+
+    def __init__(self, path):
+        self.db = sqlite3.connect(path, isolation_level="IMMEDIATE")
+        self.db.executescript(SCHEMA)
+
+    def event(self, kind, **details):
+        """Append a timestamped audit record."""
+        self.db.execute(
+            "INSERT INTO events VALUES(?,?,?)", (time.time(), kind, encode(details))
+        )
+
+    def current(self):
+        """Return project identity, incumbent and generation."""
+        row = self.db.execute("SELECT * FROM project").fetchone()
+        if not row:
+            raise ValueError("initialize the ledger first")
+        return row
+
+    def register(self, path, baseline):
+        """Register development inputs before dispatch."""
+        study, data, plan = read_plan(path)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if not self.db.execute("SELECT 1 FROM project").fetchone():
+                self.db.execute(
+                    "INSERT INTO project VALUES(?,?,0)", (plan["project"], baseline)
+                )
+            if (
+                self.current()[:2] != (plan["project"], baseline)
+                or plan["scope"] != "development"
+            ):
+                raise ValueError("wrong project, baseline or development scope")
+            for (stored,) in self.db.execute("SELECT plan FROM studies"):
+                other = json.loads(stored)
+                if other["scope"] == "confirmation" and set(
+                    other["units"]
+                ).intersection(plan["units"]):
+                    raise ValueError("reserved confirmation units")
+            self.db.execute(
+                "INSERT OR IGNORE INTO studies(id,plan) VALUES(?,?)", (study, data)
+            )
+        return study
+
+    def plan(self, study):
+        """Restrict proposal operations to development studies."""
+        row = self.db.execute(
+            "SELECT plan FROM studies WHERE id=?", (study,)
+        ).fetchone()
+        if not row or json.loads(row[0])["scope"] != "development":
+            raise ValueError("unknown development study")
+        return json.loads(row[0])
+
+    def spent(self, study):
+        """Every dispatch consumes one attempt, including expired leases."""
+        return self.db.execute(
+            "SELECT count(*) FROM attempts WHERE study=?", (study,)
+        ).fetchone()[0]
+
+    def reserve(self, study, proposal, ttl):
+        """Allocate a unique attempt inside the caller's write transaction."""
+        if ttl <= 0 or self.spent(study) >= self.plan(study)["budget"]:
+            raise ValueError("invalid lease or exhausted budget")
+        token = uuid4().hex
+        self.db.execute(
+            "INSERT INTO attempts VALUES(?,?,?,?,?,?,NULL,NULL,NULL)",
+            (
+                token,
+                study,
+                self.current()[2],
+                proposal["arm"],
+                time.time() + ttl,
+                encode(proposal),
+            ),
+        )
+        self.event("dispatch", token=token, study=study, proposal=proposal)
+        return token
+
+    def history(self, study):
+        """List development attempts across revisions without exposing lease tokens."""
+        self.plan(study)
+        rows = self.db.execute(
+            "SELECT revision,proposal,expires,outcome FROM attempts WHERE study=? ORDER BY rowid",
+            (study,),
+        )
+        return [
+            {
+                "revision": rev,
+                "proposal": json.loads(raw),
+                "state": (
+                    json.loads(outcome)["decision"]
+                    if outcome
+                    else ("active" if expires > time.time() else "expired")
+                ),
+            }
+            for rev, raw, expires, outcome in rows
+        ]
+
+    def ask(self, study, proposals, ttl=3600):
+        """Rotate proposal sources, balancing visits within behavior classes."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            plan = self.plan(study)
+            _, leader, rev = self.current()
+            controls = set()
+            used = {leader}
+            visits = {}
+            for arm, raw, expires, status in self.db.execute(
+                "SELECT arm,proposal,expires,json_extract(CAST(report AS TEXT),'$.status') "
+                "FROM attempts WHERE study=? AND revision=?",
+                (study, rev),
+            ):
+                if status == "complete":
+                    controls.add(arm)
+                if status == "complete" or expires > time.time():
+                    used.add(arm)
+                behavior = json.loads(raw).get("behavior")
+                visits[behavior] = visits.get(behavior, 0) + 1
+            cursor = self.db.execute(
+                "SELECT cursor FROM studies WHERE id=?", (study,)
+            ).fetchone()[0]
+            options = candidates(proposals, controls, used, visits, cursor)
+            best = min(options, default=None)
+            if best is None or self.spent(study) >= plan["budget"]:
+                return None
+            choice = json.loads(best[-1])
+            token = self.reserve(study, choice, ttl)
+            self.db.execute(
+                "UPDATE studies SET cursor=? WHERE id=?",
+                ((SOURCES.index(choice["source"]) + 1) % len(SOURCES), study),
+            )
+            return {
+                "token": token,
+                "proposal": choice,
+                "baseline": leader,
+                "study": study,
+            }
+
+    def ingest(self, directory, token=None):
+        """Import archived development evidence or finish a leased proposal."""
+        root = Path(directory)
+        study, _, plan = read_plan(root / "plan.json")
+        report, evidence = read_report(root, study, plan)
+        arm = report["candidate"]
+        payload = encode(report)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.plan(study)
+            _, leader, rev = self.current()
+            if report["baseline"] != leader:
+                raise ValueError("stale baseline")
+            rows = self.db.execute(
+                "SELECT token,expires,report,outcome FROM attempts "
+                "WHERE study=? AND arm=? AND revision=? ORDER BY rowid DESC",
+                (study, arm, rev),
+            )
+            for prior, expires, stored, outcome in rows:
+                if stored == payload and token in (None, prior):
+                    return json.loads(outcome)
+                if stored and json.loads(stored)["status"] == "complete":
+                    raise ValueError("conflicting completed attempt")
+                if token is None and stored is None and expires <= time.time():
+                    raise ValueError("expired lease requires new dispatch")
+                if expires > time.time() and prior != token:
+                    raise ValueError("active lease")
+            if token is None:
+                token = self.reserve(study, {"arm": arm, "source": "archive"}, 3600)
+            result = {"study": study, "arm": arm, "token": token, **decide(report)}
+            updated = self.db.execute(
+                "UPDATE attempts SET report=?,evidence=?,outcome=?,expires=0 "
+                "WHERE token=? AND study=? AND revision=? AND arm=? AND expires>? "
+                "AND report IS NULL",
+                (
+                    payload,
+                    evidence,
+                    encode(result),
+                    token,
+                    study,
+                    rev,
+                    arm,
+                    time.time(),
+                ),
+            )
+            if not updated.rowcount:
+                raise ValueError("expired or mismatched lease")
+            self.event("decision", **result)
+            return json.loads(encode(result))
+
+    def show(self, study):
+        """Expose current development comparisons only."""
+        with self.db:
+            self.db.execute("BEGIN")
+            _, leader, rev = self.current()
+            reports = self.db.execute(
+                "SELECT report FROM attempts WHERE study=? AND revision=? "
+                "AND report IS NOT NULL ORDER BY rowid",
+                (study, rev),
+            )
+            return {
+                "study": study,
+                "baseline": leader,
+                "revision": rev,
+                "spent": self.spent(study),
+                "budget": self.plan(study)["budget"],
+                **explore(json.loads(r) for r, in reports),
+            }
+
+    def lock(self, study, arm, primary, path):
+        """Freeze a single independent confirmation before any evidence read."""
+        target, data, plan = read_plan(path)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            project, leader, rev = self.current()
+            dev = self.plan(study)
+            if project != plan["project"] or plan["scope"] != "confirmation":
+                raise ValueError("wrong confirmation project or scope")
+            if plan["protocol"] != dev["protocol"] or not set(dev["gates"]) <= set(
+                plan["gates"]
+            ):
+                raise ValueError("changed protocol or missing gate")
+
+            def metrics(manifest):
+                return {
+                    r["key"] for r in manifest["coordinates"] if r["role"] == "required"
+                }
+
+            if not metrics(dev) <= metrics(plan):
+                raise ValueError("missing required metric")
+            for (raw,) in self.db.execute("SELECT plan FROM studies"):
+                if set(json.loads(raw)["units"]).intersection(plan["units"]):
+                    raise ValueError("confirmation units already used")
+            row = self.db.execute(
+                "SELECT outcome FROM attempts WHERE study=? AND arm=? "
+                "AND revision=? AND report IS NOT NULL ORDER BY rowid DESC LIMIT 1",
+                (study, arm, rev),
+            ).fetchone()
+            result = json.loads(row[0]) if row else {}
+            if result.get("decision") != "nominate" or primary not in {
+                k for _, k in result["gains"]
+            }:
+                raise ValueError("requires a nominated primary gain")
+            self.db.execute("INSERT INTO studies(id,plan) VALUES(?,?)", (target, data))
+            self.db.execute(
+                "INSERT INTO locks VALUES(?,?,?,?,NULL,NULL)",
+                (rev, target, arm, primary),
+            )
+            self.event(
+                "lock",
+                study=target,
+                development=study,
+                baseline=leader,
+                revision=rev,
+                arm=arm,
+                primary=primary,
+            )
+            return target
+
+    def confirm(self, directory):
+        """Consume the look before reading. Keep sealed reports outside the ledger."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            _, leader, rev = self.current()
+            row = self.db.execute(
+                "SELECT study,arm,primary_key FROM locks WHERE revision=? "
+                "AND started IS NULL",
+                (rev,),
+            ).fetchone()
+            if not row:
+                raise ValueError("no unused confirmation lock")
+            study, arm, primary = row
+            self.db.execute(
+                "UPDATE locks SET started=? WHERE revision=?", (time.time(), rev)
+            )
+            self.event("access", study=study, revision=rev)
+        root = Path(directory)
+        actual, _, plan = read_plan(root / "plan.json")
+        if actual != study:
+            raise ValueError("wrong confirmation plan")
+        report, _ = read_report(root, study, plan)
+        if (report["baseline"], report["candidate"]) != (leader, arm):
+            raise ValueError("wrong confirmation arms")
+        result = decide(report)
+        passed = result["decision"] == "nominate" and any(
+            k == primary for _, k in result["gains"]
+        )
+        outcome = "recommend" if passed else "hold"
+        with self.db:
+            self.db.execute(
+                "UPDATE locks SET outcome=? WHERE revision=?", (outcome, rev)
+            )
+            self.event(
+                "confirmation",
+                revision=rev,
+                report=digest(encode(report)),
+                outcome=outcome,
+            )
+        return {"revision": rev, "arm": arm, "outcome": outcome}
+
+    def accept(self, revision, arm):
+        """Advance only the explicitly accepted, current recommendation."""
+        with self.db:
+            changed = self.db.execute(
+                "UPDATE project SET leader=?, revision=revision+1 "
+                "WHERE revision=? AND EXISTS (SELECT 1 FROM locks WHERE revision=? "
+                "AND arm=? AND outcome='recommend')",
+                (arm, revision, revision, arm),
+            )
+            if not changed.rowcount:
+                raise ValueError("stale or unconfirmed recommendation")
+            self.event("accept", revision=revision, arm=arm)
+            return self.current()
