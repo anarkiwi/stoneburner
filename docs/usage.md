@@ -49,6 +49,38 @@ Call `bundle` as above with an unused output directory. Supply native evidence a
 
 Use `status="invalid"` with failure evidence for a crashed worker. Malformed bundles fail validation. A batch commits each import separately and can be replayed safely. A completed arm cannot be replaced within a revision and plan. Use a new study for changed settings or independently resampled comparisons. Include replicates in the native evaluation and report their paired analysis together.
 
+## Require gains against multiple controls
+
+By default any required gain can qualify a candidate once every required coordinate
+is tested, no required coordinate loses and every gate passes. To require specific
+gains, give those coordinates the `target` role in both plan and comparison.
+
+For example, compare a candidate with the incumbent and an independent redraw
+of the incumbent. Have the native evaluator report these coordinates under one
+frozen protocol. Bind both reference identities and the paired inputs in that
+protocol and record their measurements in the evidence.
+
+```json
+[
+  {"group":"incumbent","key":"transfer","role":"target"},
+  {"group":"redraw","key":"transfer","role":"target"},
+  {"group":"incumbent","key":"latency","role":"required"},
+  {"group":"redraw","key":"latency","role":"required"}
+]
+```
+
+Both transfer comparisons must gain. A latency gain cannot compensate for neutral
+transfer. A neutral target leaves the incumbent in place even if another target
+improves. Losses and untested targets follow the usual blocking and incomplete
+rules. See `unmet_targets` in the decision for the outstanding group and key pairs.
+The numeric frontier and conflict analysis include target effects.
+
+Use stable reporting groups across cohorts and put independent sample IDs in
+`units`. The confirmation plan must preserve the exact target pairs, and the
+primary key for the lock must name a target. Confirmation requires each target
+to gain again. For sampled comparisons the evaluator determines whether a gain
+is supported under its preregistered statistical rule.
+
 ## Replace the example with workers
 
 Register the plan and incumbent once. Import archived pairs directly or call `ask` before each new run. A proposal file is a JSON array. Each entry needs an arm ID and a source from repair, combine, explore or resolve. Add behavior for visit balancing and optional provenance such as a hypothesis, intervention, witness and seed. A combination must name two distinct completed parent arms in the current study. The project supplies compatible implementations.

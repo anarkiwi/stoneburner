@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-from .analysis import decide, explore
+from .analysis import decide, explore, required, targets
 from .contract import PLAN, digest, encode, keyed, validate
 
 SOURCES = ("repair", "combine", "explore", "resolve")
@@ -293,10 +293,14 @@ class Ledger:
             ):
                 raise ValueError("changed protocol or missing gate")
 
+            goals = targets(dev)
+            if goals != targets(plan):
+                raise ValueError("changed confirmation targets")
+            if goals and primary not in {key for _, key in goals}:
+                raise ValueError("primary must name a target")
+
             def metrics(manifest):
-                return {
-                    r["key"] for r in manifest["coordinates"] if r["role"] == "required"
-                }
+                return {key for _, key in required(manifest)}
 
             if not metrics(dev) <= metrics(plan):
                 raise ValueError("missing required metric")
