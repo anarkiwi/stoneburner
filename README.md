@@ -1,6 +1,6 @@
 # Stoneburner
 
-Keep agents on task improving algorithms across sessions while reconciling contradictory improvement metrics.
+#### Keep agents on task improving algorithms across sessions while reconciling contradictory improvement metrics.
 
 Coordinate paired algorithm experiments with a local SQLite ledger. Keep blocked candidates available for exploration, schedule follow-ups and require independent confirmation before advancing an incumbent.
 
