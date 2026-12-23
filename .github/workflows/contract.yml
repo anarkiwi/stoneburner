@@ -6,7 +6,7 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - run: pipx install check-jsonschema
       - run: bash tests/contract.sh
   coordinator:
@@ -17,7 +17,7 @@ jobs:
       OPENBLAS_NUM_THREADS: 2
       MKL_NUM_THREADS: 2
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
