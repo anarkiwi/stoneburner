@@ -81,6 +81,14 @@ primary key for the lock must name a target. Confirmation requires each target
 to gain again. For sampled comparisons the evaluator determines whether a gain
 is supported under its preregistered statistical rule.
 
+## Deterministic integer measurements
+
+For exact comparisons, set `protocol.stoneburner_exact_v1` to a map from every metric key to `"min"` or `"max"`. Include diagnostic keys. Call `exact_bundle(directory, plan, baseline, candidate, measurements, gates, evidence)` from `stoneburner`. The [invisisolver example](invisisolver.md) shows the full workflow.
+
+Supply one JSON pair per planned group and key, for example `{"clock":{"inputs":[9,8],"probes":[2,8]}}`. Each pair contains the baseline integer followed by the candidate integer. With both metrics minimized the deltas are +1 and −6. A required inputs gain can qualify even when diagnostic probes increase. An increase in required probes would block nomination.
+
+The helper records the pairs under `measurements` and the original evidence under `native`. On import and confirmation the coordinator recomputes every effect in plan order. The first complete development import pins all baseline values for that study and incumbent revision, including diagnostics. A changed baseline aborts the import. Use a fresh plan for changed inputs. Keep variable measurements such as wall time in native evidence. Adapters remain responsible for input identity, measurements, replay and gate verdicts. Report failed runs with the ordinary invalid bundle.
+
 ## Replace the example with workers
 
 Register the plan and incumbent once. Import archived pairs directly or call `ask` before each new run. A proposal file is a JSON array. Each entry needs an arm ID and a source from repair, combine, explore or resolve. Add behavior for visit balancing and optional provenance such as a hypothesis, intervention, witness and seed. A combination must name two distinct completed parent arms in the current study. The project supplies compatible implementations.

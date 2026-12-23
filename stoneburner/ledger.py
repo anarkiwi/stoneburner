@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .analysis import decide, explore, required, targets
+from .exact import PROTOCOL, directions, effects
 from .contract import PLAN, digest, encode, keyed, validate
 
 SOURCES = ("repair", "combine", "explore", "resolve")
@@ -14,6 +15,8 @@ SOURCES = ("repair", "combine", "explore", "resolve")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS project(id TEXT PRIMARY KEY, leader TEXT, revision INTEGER);
 CREATE TABLE IF NOT EXISTS studies(id TEXT PRIMARY KEY, plan BLOB, cursor INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS exact_references(
+ study TEXT, revision INTEGER, fingerprint TEXT, PRIMARY KEY(study,revision));
 CREATE TABLE IF NOT EXISTS attempts(
  token TEXT PRIMARY KEY, study TEXT, revision INTEGER, arm TEXT, expires REAL,
  proposal BLOB, report BLOB, evidence BLOB, outcome BLOB);
@@ -33,6 +36,8 @@ def read_plan(path):
     plan = json.loads(data)
     PLAN.validate(plan)
     keyed(plan["coordinates"])
+    if PROTOCOL in plan["protocol"]:
+        directions(plan)
     return digest(data), data, plan
 
 
@@ -43,9 +48,16 @@ def read_report(root, study, plan):
     validate(plan, report)
     if report["study"] != study or report["evidence"] != "urn:sha256:" + digest(data):
         raise ValueError("study or evidence digest mismatch")
-    if not isinstance(json.loads(data), dict):
+    evidence = json.loads(data)
+    if not isinstance(evidence, dict):
         raise ValueError("expected native evidence object")
-    return report, data
+    fingerprint = None
+    if PROTOCOL in plan["protocol"] and report["status"] == "complete":
+        rows, reference = effects(plan, evidence.get("measurements"))
+        if encode(rows) != encode(report["coordinates"]):
+            raise ValueError("comparison differs from exact measurements")
+        fingerprint = digest(encode(reference))
+    return report, data, fingerprint
 
 
 def candidates(proposals, controls, used, visits, cursor):
@@ -210,11 +222,24 @@ class Ledger:
                 "study": study,
             }
 
+    def bind_reference(self, study, revision, fingerprint):
+        """Pin deterministic baseline measurements in the import transaction."""
+        self.db.execute(
+            "INSERT OR IGNORE INTO exact_references VALUES(?,?,?)",
+            (study, revision, fingerprint),
+        )
+        (stored,) = self.db.execute(
+            "SELECT fingerprint FROM exact_references WHERE study=? AND revision=?",
+            (study, revision),
+        ).fetchone()
+        if stored != fingerprint:
+            raise ValueError("baseline measurements changed")
+
     def ingest(self, directory, token=None):
         """Import archived development evidence or finish a leased proposal."""
         root = Path(directory)
         study, _, plan = read_plan(root / "plan.json")
-        report, evidence = read_report(root, study, plan)
+        report, evidence, fingerprint = read_report(root, study, plan)
         arm = report["candidate"]
         payload = encode(report)
         with self.db:
@@ -223,6 +248,8 @@ class Ledger:
             _, leader, rev = self.current()
             if report["baseline"] != leader:
                 raise ValueError("stale baseline")
+            if fingerprint:
+                self.bind_reference(study, rev, fingerprint)
             rows = self.db.execute(
                 "SELECT token,expires,report,outcome FROM attempts "
                 "WHERE study=? AND arm=? AND revision=? ORDER BY rowid DESC",
@@ -354,7 +381,7 @@ class Ledger:
         actual, _, plan = read_plan(root / "plan.json")
         if actual != study:
             raise ValueError("wrong confirmation plan")
-        report, _ = read_report(root, study, plan)
+        report, _, _ = read_report(root, study, plan)
         if (report["baseline"], report["candidate"]) != (leader, arm):
             raise ValueError("wrong confirmation arms")
         result = decide(report)
