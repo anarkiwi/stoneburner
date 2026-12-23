@@ -1,0 +1,11 @@
+name: Contract
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: pipx install check-jsonschema
+      - run: bash tests/contract.sh
