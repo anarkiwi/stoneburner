@@ -30,7 +30,8 @@ pythonpath = ["."]
 [tool.pysayme]
 behaviour = true
 roots = ["stoneburner", "tests"]
-requirements = "requirements.txt"
+strict-roots = true
+strict-reasons = true
 
 [tool.pylint.design]
 max-args = 8
