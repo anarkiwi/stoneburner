@@ -36,3 +36,12 @@ jobs:
           restore-keys: pysayme-${{ runner.os }}-
       - run: pysayme check --behaviour
       - run: pytest -p no:pysayme -n auto --dist=worksteal --cov=stoneburner --cov-fail-under=86
+  ci:
+    if: always()
+    needs: [validate, coordinator]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
